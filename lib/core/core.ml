@@ -33,3 +33,20 @@ let chat_request (core: t) (request: request) : ((Chat.Response.t, string) resul
         (fun () ->
           let* body = Lwt_main.run (Chat.Request.send model.connection request) in
           Chat.Response.parse body))
+
+let gen_public_payload (payload: 'a) : 'a Classified.t =
+  { Classified.level = Classified.Public; payload }
+
+let gen_request (core: t) (model_id: Model.id) (history: Chat.Message.t Classified.t list) : (request, string) result =
+  let* model = Hashtbl.find_opt core.models model_id |> Option.to_result ~none:"Model not found" in
+  let max_level = List.fold_left (fun acc msg -> Classified.join_levels acc (Classified.get_level msg)) Classified.Public history in
+  let* history = (fun msgs ->
+      let rec unwrap = function
+        | [] -> Ok []
+        | msg::rest ->
+           let* payload = Classified.get_payload model msg in
+           let* rest_payloads = unwrap rest in
+           Ok (payload::rest_payloads)
+      in
+      unwrap msgs) history in
+  Ok { model_id; chat = { Classified.level = max_level; payload = { Chat.Request.messages = history; max_tokens = model.max_tokens } } }

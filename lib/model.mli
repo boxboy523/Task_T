@@ -14,6 +14,7 @@ type t = {
     connection: connection;
     location: location;
     id: id;
+    max_tokens: int option;
   }
 
 val from_json : Yojson.Safe.t -> (t, string) result
