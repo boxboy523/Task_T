@@ -25,14 +25,21 @@ type request = {
     chat: Chat.Request.t Classified.t;
   }
 
-let chat_request (core: t) (request: request) : ((Chat.Response.t, string) result Task.t, string) result =
+let chat_request (core: t) (request: request) : ((Chat.Response.t Classified.t, string) result Task.t, string) result =
   let* model = Hashtbl.find_opt core.models request.model_id |> Option.to_result ~none:"Model not found" in
+  let level = Classified.get_level request.chat in
   let* request = Classified.get_payload model request.chat in
   Ok (
       Task.create
         (fun () ->
           let* body = Lwt_main.run (Chat.Request.send model.connection request) in
-          Chat.Response.parse body))
+          let* response = Chat.Response.parse body in
+          Ok(Classified.gen_payload level response)))
+
+let response_to_message (response: Chat.Response.t Classified.t) : Chat.Message.t Classified.t option =
+  match response.payload.choices with
+  | [] -> None
+  | choice::_ -> Some (Classified.gen_payload (Classified.get_level response) choice.message)
 
 let gen_public_payload (payload: 'a) : 'a Classified.t =
   { Classified.level = Classified.Public; payload }

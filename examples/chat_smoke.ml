@@ -16,19 +16,16 @@ let () =
   in
   let result =
     let* core = Core.from_json config in
-    let message = Chat.Message.{ role = User; content = "Reply with a short greeting in Korean" } in
-    let messages = [Core.gen_public_payload message] in
-    let* request = Core.gen_request core model_id messages in
-    let* task = Core.chat_request core request in
-    let* response = Task.run task in
-    List.nth_opt response.choices 0 |> Option.to_result ~none:"No choices returned"
+    let history = Conversation.from_system_prompt "You are a helpful assistant." in
+    Conversation.one_turn core model_id (Core.gen_public_payload { Chat.Message.role = Chat.Message.User; content = "Hello, how are you?" }) history
   in
   match result with
-  | Ok choice ->
-     let message = choice.message in
-     Printf.printf "Role: %s\nContent: %s\n"
-       (Chat.Message.role_to_str message.role)
-       message.content
-  | Error msg ->
-     Printf.eprintf "Error: %s\n" msg;
-     exit 1
+  | Ok history ->
+     (match (List.rev history) with
+     | [] -> print_endline "No messages in history."
+     | last_message::_ ->
+        let message = Core.Classified.unwrap_public last_message in
+       ( match message with
+        | Some msg -> print_endline ("Last message: " ^ msg.content)
+        | None -> print_endline "Last message is not public."))
+  | Error e -> print_endline ("Error: " ^ e)

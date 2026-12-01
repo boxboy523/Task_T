@@ -6,6 +6,9 @@ type 'a t = {
 
 let ( let* ) = Result.bind
 
+let gen_payload (level: level) (payload: 'a) : 'a t =
+  { level; payload }
+
 let get_payload (model: Model.t) (classified: 'a t) : ('a, string) result =
   match classified.level with
   | Public -> Ok classified.payload
@@ -23,3 +26,8 @@ let join_levels (level1: level) (level2: level) : level =
 
 let get_level (classified: 'a t) : level =
   classified.level
+
+let unwrap_public (classified: 'a t) : 'a option =
+  match classified.level with
+  | Public -> Some classified.payload
+  | _ -> None
