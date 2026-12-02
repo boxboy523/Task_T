@@ -18,42 +18,54 @@ let test_task () =
   check "a task can execute again" (Task.run doubled = 42);
   check "results are not cached" (!executions = 2)
 
-(* 첫 Agent의 출력을 두 번째 Agent의 입력으로 전달한다. *)
+let expect_ok = function
+  | Ok value -> value
+  | Error message -> failwith message
+
+(* 첫 Agent의 갱신된 상태를 두 번째 Agent의 입력으로 전달한다. *)
 let test_agent_workflow () =
   let events = ref [] in
   let normalize =
-    Agent.create (fun input ->
+    Agent.create Agent.Bulitin (fun _state input ->
       Task.create (fun () ->
         events := !events @ [ "normalize" ];
-        String.trim input))
+        Ok (String.trim input))) ""
   in
   let measure =
-    Agent.create (fun input ->
+    Agent.create Agent.Bulitin (fun _state input ->
       Task.create (fun () ->
         events := !events @ [ "measure" ];
-        String.length input))
+        Ok (String.length input))) 0
   in
   let workflow =
     Agent.apply normalize "  hello  "
-    |> Task.bind (Agent.apply measure)
+    |> Task.bind (fun result ->
+      match result with
+      | Error message -> Task.create (fun () -> Error message)
+      | Ok updated -> Agent.apply measure (Agent.state updated))
   in
   check "building the workflow must not execute its tasks" (!events = []);
-  let result = Task.run workflow in
-  check "the second agent must receive the first agent's output" (result = 5);
+  let updated = Task.run workflow |> expect_ok in
+  let result = Agent.state updated in
+  check "the second agent must receive the first agent's state" (result = 5);
   check "agents must execute in order"
     (!events = [ "normalize"; "measure" ]);
   Printf.printf "Agent workflow: trim -> length = %d\n" result
 
 let test_agent_run () =
   let executions = ref 0 in
-  let double =
-    Agent.create (fun input ->
+  let accumulator =
+    Agent.create Agent.Bulitin (fun state input ->
       Task.create (fun () ->
         incr executions;
-        input * 2))
+        Ok (state + input))) 0
   in
-  check "Agent.run must return the result" (Agent.run double 21 = 42);
-  check "Agent.run must execute the task once" (!executions = 1)
+  let first = Agent.run accumulator 21 |> expect_ok in
+  check "Agent.run must execute the task once" (!executions = 1);
+  let second = Agent.run first 21 |> expect_ok in
+  check "the next run must use the updated state" (Agent.state second = 42);
+  check "the first update must remain unchanged" (Agent.state first = 21);
+  check "the initial agent must remain unchanged" (Agent.state accumulator = 0)
 
 let () =
   test_task ();

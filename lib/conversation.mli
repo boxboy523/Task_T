@@ -1,10 +1,6 @@
 type history = Chat.Message.t Core.Classified.t list
+type chat_agent = (Chat.Message.t Core.Classified.t, history) Agent.t
 
 val from_system_prompt : string -> history
 
-val one_turn :
-  Core.t ->
-  Model.id ->
-  Chat.Message.t Core.Classified.t ->
-  history ->
-  (history, string) result
+val agent : Core.t -> Model.id -> history -> chat_agent

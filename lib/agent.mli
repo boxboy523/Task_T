@@ -1,5 +1,10 @@
-type ('i, 'o) t
+type ('i, 's) t
 
-val create : ('i -> 'o Task.t) -> ('i, 'o) t
-val apply : ('i, 'o) t -> 'i -> 'o Task.t
-val run : ('i, 'o) t -> 'i -> 'o
+type source =
+  | Model of Model.id
+  | Bulitin
+
+val create : source -> ('s -> 'i -> ('s, string) result Task.t) -> 's -> ('i, 's) t
+val apply : ('i, 's) t -> 'i -> (('i, 's) t, string) result Task.t
+val run : ('i, 's) t -> 'i -> (('i, 's) t, string) result
+val state : ('i, 's) t -> 's

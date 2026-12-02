@@ -14,8 +14,7 @@ let get_payload (model: Model.t) (classified: 'a t) : ('a, string) result =
   | Public -> Ok classified.payload
   | Private -> (match model.location with
     | Model.Local -> Ok classified.payload
-    | Model.Cloud -> Error "Cannot access private payload in cloud model"
-    | Model.Deterministic -> Ok classified.payload)
+    | Model.Cloud -> Error "Cannot access private payload in cloud model")
   | Secret -> Error "Cannot access secret payload"
 
 let join_levels (level1: level) (level2: level) : level =

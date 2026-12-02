@@ -3,17 +3,15 @@ type connection = {
     model: string;
   }
 
-type location = Local | Cloud | Deterministic
+type location = Local | Cloud
 
 let location_to_string = function
   | Local -> "local"
   | Cloud -> "cloud"
-  | Deterministic -> "deterministic"
 
 let string_to_location = function
   | "local" -> Ok Local
   | "cloud" -> Ok Cloud
-  | "deterministic" -> Ok Deterministic
   | _ -> Error "Invalid location string"
 
 type id = string

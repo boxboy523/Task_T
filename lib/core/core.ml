@@ -32,7 +32,12 @@ let chat_request (core: t) (request: request) : ((Chat.Response.t Classified.t, 
   Ok (
       Task.create
         (fun () ->
-          let* body = Lwt_main.run (Chat.Request.send model.connection request) in
+          let* body =
+            try Lwt_main.run (Chat.Request.send model.connection request)
+            with
+            | Unix.Unix_error (err, op, _) ->
+               Error (Printf.sprintf "Unix error in %s: %s" op (Unix.error_message err))
+          in
           let* response = Chat.Response.parse body in
           Ok(Classified.gen_payload level response)))
 

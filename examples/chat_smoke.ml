@@ -8,8 +8,8 @@ let () =
     `Assoc [ "models", `List [
       `Assoc [
         "id", `String model_id;
-        "endpoint", `String "http://127.0.0.1:8080/v1/chat/completions";
-        "model", `String "swift-1.5";
+        "endpoint", `String "http://desktop:8080/v1/chat/completions";
+        "model", `String "Inkling 2 Mini";
         "location", `String "local";
       ];
     ] ]
@@ -17,7 +17,13 @@ let () =
   let result =
     let* core = Core.from_json config in
     let history = Conversation.from_system_prompt "You are a helpful assistant." in
-    Conversation.one_turn core model_id (Core.gen_public_payload { Chat.Message.role = Chat.Message.User; content = "Hello, how are you?" }) history
+    let agent = Conversation.agent core model_id history in
+    let user_message = Core.gen_public_payload { Chat.Message.role = Chat.Message.User; content = "It's raining today." } in
+    let* updated_agent = Agent.run agent user_message in
+    let user_message2 = Core.gen_public_payload { Chat.Message.role = Chat.Message.User; content = "What is the weather like today?" } in
+    let* updated_agent = Agent.run updated_agent user_message2 in
+    let updated_history = Agent.state updated_agent in
+    Ok updated_history
   in
   match result with
   | Ok history ->
