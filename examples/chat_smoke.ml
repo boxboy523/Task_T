@@ -17,7 +17,7 @@ let () =
   let result =
     let* core = Core.from_json config in
     let history = Conversation.from_system_prompt "You are a helpful assistant." in
-    let agent = Conversation.agent core model_id history in
+    let agent = Conversation.gen_agent core model_id history in
     let user_message = Core.gen_public_payload { Chat.Message.role = Chat.Message.User; content = "It's raining today." } in
     let* updated_agent = Agent.run agent user_message in
     let user_message2 = Core.gen_public_payload { Chat.Message.role = Chat.Message.User; content = "What is the weather like today?" } in

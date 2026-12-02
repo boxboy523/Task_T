@@ -20,3 +20,19 @@ let apply agent input =
 let run agent input = Task.run (apply agent input)
 
 let state agent = agent.state
+
+let apply_multi_step agent inputs =
+  let rec aux agent inputs =
+    match inputs with
+    | [] -> Task.create (fun () -> Ok agent)
+    | input :: rest ->
+      let next_agent_task = apply agent input in
+      Task.bind (fun result ->
+          match result with
+          | Ok next_agent -> aux next_agent rest
+          | Error e -> Task.create (fun () -> Error e)
+        ) next_agent_task
+  in
+  aux agent inputs
+
+let run_multi_step agent inputs = Task.run (apply_multi_step agent inputs)

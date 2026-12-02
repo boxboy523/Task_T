@@ -67,8 +67,19 @@ let test_agent_run () =
   check "the first update must remain unchanged" (Agent.state first = 21);
   check "the initial agent must remain unchanged" (Agent.state accumulator = 0)
 
+let test_adder () =
+  let initial = Adder.gen_agent () in
+  let first = Agent.run initial (2, 3) |> expect_ok in
+  let second = Agent.run first (4, -4) |> expect_ok in
+  check "adder must preserve its empty initial state"
+    (Agent.state initial = None);
+  check "adder must sum both inputs" (Agent.state first = Some 5);
+  check "adder must ignore the previous sum and represent zero as a result"
+    (Agent.state second = Some 0)
+
 let () =
   test_task ();
   test_agent_workflow ();
   test_agent_run ();
+  test_adder ();
   print_endline "All Task/Agent tests passed."

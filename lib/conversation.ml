@@ -1,17 +1,17 @@
 type history = Chat.Message.t Core.Classified.t list
 
-type chat_agent = (Chat.Message.t Core.Classified.t, history) Agent.t
+type agent = (Chat.Message.t Core.Classified.t, history) Agent.t
 
 let from_system_prompt (prompt: string) : history =
   [Core.gen_public_payload { Chat.Message.role = Chat.Message.System; content = prompt }]
 
 let ( let* ) = Result.bind
 
-let agent
+let gen_agent
       (core: Core.t)
       (model: Model.id)
       (state: history)
-    : chat_agent =
+    : agent =
   Agent.create (Agent.Model model) (
       fun s i ->
       Task.create (fun () ->
