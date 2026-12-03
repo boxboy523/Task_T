@@ -1,20 +1,22 @@
-type role =
-     | System
-     | User
-     | Assistant
-
-type t = {
-    role: role;
-    content: string;
+type tool_call = {
+    id: string;
+    name: string;
+    arguments: string;
   }
 
-let str_to_role = function
-  | "system" -> Ok System
-  | "user" -> Ok User
-  | "assistant" -> Ok Assistant
-  | _ -> Error "Invalid role string"
+type t = System of string
+       | User of string
+       | Assistant of {
+           content: string option;
+           tool_calls: tool_call list;
+         }
+       | Tool of {
+           tool_call_id: string;
+           content: string;
+         }
 
 let role_to_str = function
-  | System -> "system"
-  | User -> "user"
-  | Assistant -> "assistant"
+  | System _ -> "system"
+  | User _ -> "user"
+  | Assistant _ -> "assistant"
+  | Tool _ -> "tool"

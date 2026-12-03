@@ -1,3 +1,5 @@
+type name = string
+
 type source =
   | Model of Model.id
   | Bulitin

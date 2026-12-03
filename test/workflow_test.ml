@@ -77,9 +77,37 @@ let test_adder () =
   check "adder must ignore the previous sum and represent zero as a result"
     (Agent.state second = Some 0)
 
+let test_adder_tool_desc () =
+  match Tool.desc Adder.tool with
+  | `Assoc fields ->
+      check "tool description must declare a function"
+        (List.assoc_opt "type" fields = Some (`String "function"));
+      (match List.assoc_opt "function" fields with
+       | Some (`Assoc fields) ->
+           check "tool description must include the tool name"
+             (List.assoc_opt "name" fields = Some (`String "adder"));
+           check "tool description must include the schema under parameters"
+             (List.assoc_opt "parameters" fields = Some Adder.tool.parameters)
+       | _ -> failwith "tool description must include a function object")
+  | _ -> failwith "tool description must be a JSON object"
+
+let test_adder_tool_run () =
+  let run fields = Tool.run Adder.tool (`Assoc fields) in
+  check "adder tool must return the sum as a JSON integer"
+    (run [ "a", `Int 2; "b", `Int 3 ] = Ok (`Int 5));
+  check "adder tool must accept either field order and preserve zero"
+    (run [ "b", `Int (-4); "a", `Int 4 ] = Ok (`Int 0));
+  List.iter (fun (label, fields) ->
+    check label (match run fields with Error _ -> true | Ok _ -> false))
+    [ "adder tool must reject missing arguments", [ "a", `Int 2 ];
+      "adder tool must reject non-integer arguments", [ "a", `String "2"; "b", `Int 3 ];
+      "adder tool must reject extra arguments", [ "a", `Int 2; "b", `Int 3; "c", `Int 4 ] ]
+
 let () =
   test_task ();
   test_agent_workflow ();
   test_agent_run ();
   test_adder ();
-  print_endline "All Task/Agent tests passed."
+  test_adder_tool_desc ();
+  test_adder_tool_run ();
+  print_endline "All Task/Agent/Tool tests passed."

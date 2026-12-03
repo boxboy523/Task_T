@@ -1,5 +1,6 @@
 type t = {
     messages: Message.t list;
+    tools: Yojson.Safe.t list;
     max_tokens: int option;
   }
 
@@ -22,12 +23,15 @@ let to_json (request: t) (model_name: String.t) : Yojson.Safe.t =
     | Some tokens -> Some (`Int tokens)
     | None -> None
   in
-  let json_assoc = [
-    ("messages", `List messages_json);
-  ] @ (match max_tokens_json with
+  let json_assoc =
+    [("messages", `List messages_json);]
+    @ (match max_tokens_json with
        | Some tokens -> [("max_tokens", tokens)]
        | None -> [])
-                   @ [("model", `String model_name); ("stream", `Bool false)]
+    @ [("model", `String model_name); ("stream", `Bool false)]
+    @ (match request.tools with
+       | [] -> []
+       | tools -> [("tools", `List tools)])
   in
   `Assoc json_assoc
 

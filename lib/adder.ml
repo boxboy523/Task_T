@@ -27,7 +27,9 @@ let tool : ((int * int), int option) Tool.t =
     func = (fun i ->
       let agent = gen_agent () in
       Task.map (fun agent_result ->
-        Result.map (f) Agent.state agent)
+          Result.map (fun agent ->
+              Agent.state agent) agent_result
+        )
         (Agent.apply agent i)
     );
     encode_result = (function

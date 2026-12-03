@@ -30,3 +30,11 @@ let unwrap_public (classified: 'a t) : 'a option =
   match classified.level with
   | Public -> Some classified.payload
   | _ -> None
+
+let map(f: 'a -> 'b) (classified: 'a t) : 'b t =
+  { level = classified.level; payload = f classified.payload }
+
+let sequence_option (classified: 'a option t) : 'a t option =
+  match classified.payload with
+  | Some value -> Some { level = classified.level; payload = value }
+  | None -> None

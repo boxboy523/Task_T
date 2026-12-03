@@ -1,5 +1,7 @@
+type name = string
+
 type ('i, 'o) t = {
-  name: string;
+  name: name;
   description: string;
   parameters: Yojson.Safe.t;
   decode_args: Yojson.Safe.t -> ('i, string) result;
@@ -14,7 +16,7 @@ let desc (tool: ('i, 'o) t) : Yojson.Safe.t =
          `Assoc [
              ("name", `String tool.name);
              ("description", `String tool.description);
-             ("paremeters", tool.parameters);
+             ("parameters", tool.parameters);
       ]);
     ]
 

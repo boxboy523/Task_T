@@ -9,16 +9,21 @@ let ( let* ) = Result.bind
 
 let gen_agent
       (core: Core.t)
-      (model: Model.id)
+      (agent_name: Agent.name)
       (state: history)
-    : agent =
-  Agent.create (Agent.Model model) (
-      fun s i ->
-      Task.create (fun () ->
-          let* request = Core.gen_request core model (s @ [i]) in
-          let* response_task = Core.chat_request core request in
-          let* response = Task.run response_task in
-          let* message = Core.response_to_message response |> Option.to_result ~none:"No message in response" in
-          Ok (s @ [i; message])
-        )
-    ) state
+    : agent option =
+  match Core.get_agent_id core agent_name with
+  | Some model ->
+    Some(
+        Agent.create (Agent.Model model) (
+            fun s i ->
+            Task.create (fun () ->
+                let* response_task = Core.send_chat core agent_name s in
+                let* response = Task.run response_task in
+                let* message = Core.response_to_message response
+                               |> Option.to_result ~none:"No message in response" in
+                Ok (s @ [i; message])
+              )
+          ) state
+      )
+  | None -> None

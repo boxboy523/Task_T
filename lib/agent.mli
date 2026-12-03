@@ -1,3 +1,5 @@
+type name = string
+
 type ('i, 's) t
 
 type source =
