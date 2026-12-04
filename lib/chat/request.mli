@@ -1,5 +1,5 @@
 type t = {
-    messages : Message.t list;
+    messages : Msg.t list;
     tools: Yojson.Safe.t list;
     max_tokens : int option;
 }

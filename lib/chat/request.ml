@@ -1,23 +1,11 @@
 type t = {
-    messages: Message.t list;
+    messages: Msg.t list;
     tools: Yojson.Safe.t list;
     max_tokens: int option;
   }
 
 let to_json (request: t) (model_name: String.t) : Yojson.Safe.t =
-  let role_to_string = function
-    | Message.System -> "system"
-    | Message.User -> "user"
-    | Message.Assistant -> "assistant"
-  in
-  let messages_json =
-    List.map (fun (msg : Message.t) ->
-      `Assoc [
-        ("role", `String (role_to_string msg.role));
-        ("content", `String msg.content)
-      ]
-    ) request.messages
-  in
+  let messages_json = List.map Msg.to_json request.messages in
   let max_tokens_json =
     match request.max_tokens with
     | Some tokens -> Some (`Int tokens)
