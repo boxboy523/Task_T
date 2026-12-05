@@ -11,7 +11,7 @@ type t = System of string
            tool_calls: tool_call list;
          }
        | Tool of {
-           tool_call_id: string;
+           id: string;
            content: string;
          }
 
@@ -57,10 +57,10 @@ let to_json (msg: t) : Yojson.Safe.t =
            | None -> [])
       in
       `Assoc assoc_list
-  | Tool { tool_call_id; content } ->
+  | Tool { id; content } ->
       `Assoc [
         ("role", `String "tool");
-        ("tool_call_id", `String tool_call_id);
+        ("tool_call_id", `String id);
         ("content", `String content)
       ]
 

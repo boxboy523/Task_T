@@ -10,9 +10,9 @@ val send_chat : t -> Agent.name -> Chat.Msg.t Classified.t list -> ((Chat.Respon
 
 val response_to_msg : Chat.Response.t Classified.t -> Chat.Msg.t Classified.t option
 
-val extract_tool_calls : t -> Agent.name -> Chat.Msg.t Classified.t -> (Chat.Msg.tool_call list Classified.t, string) result
+val extract_tool_calls : t -> Agent.name -> Chat.Msg.t Classified.t -> (Chat.Msg.tool_call Classified.t list, string) result
 
-val run_tool_calls : t -> Agent.name -> Chat.Msg.t Classified.t -> (Chat.Msg.t Classified.t list, string) result Task.t
+val check_tool_call : t -> Agent.name -> Chat.Msg.tool_call Classified.t list -> Chat.Msg.t Classified.t -> (Chat.Msg.tool_call Classified.t list * Chat.Msg.tool_call Classified.t, string) result
 
 val from_json : Yojson.Safe.t -> (t, string) result
 

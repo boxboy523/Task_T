@@ -130,55 +130,46 @@ let response_to_msg (response: Chat.Response.t Classified.t) : Chat.Msg.t Classi
     ) response |> Classified.sequence_option
 
 let extract_tool_calls (core: t) (agent : Agent.name) (msg_cls: Chat.Msg.t Classified.t)
-    : (Chat.Msg.tool_call list Classified.t, string) result =
+    : (Chat.Msg.tool_call Classified.t list, string) result =
   let* agent_entry = Hashtbl.find_opt core.agents agent |> Option.to_result ~none:"Agent not found" in
   let* model = Hashtbl.find_opt core.models agent_entry.model_id
                |> Option.to_result ~none:"Model not found" in
   let* msg = Classified.get_payload model msg_cls in
   match msg with
-  | Chat.Msg.Assistant { content = _; tool_calls } -> Ok (Classified.gen_payload (Classified.get_level msg_cls) tool_calls)
+  | Chat.Msg.Assistant { content = _; tool_calls } ->
+     let* () =
+    List.fold_left (fun acc (tool_call: Chat.Msg.tool_call) ->
+            let* () = acc in
+            if List.mem tool_call.name agent_entry.allowed_tools then Ok ()
+            else Error ("Tool not allowed for agent: " ^ tool_call.name)
+        ) (Ok ()) tool_calls in
+     Ok (List.map (fun call -> Classified.gen_payload (Classified.get_level msg_cls) call) tool_calls)
   | _ -> Error "Message is not from assistant"
 
-let run_tool_calls (core: t) (agent_name: Agent.name) (msg_cls: Chat.Msg.t Classified.t)
-    : ((Chat.Msg.t Classified.t list, string) result Task.t, string) result
+let rec remove_first matches = function
+  | [] -> Error "No matching tool call found"
+  | x :: rest when matches x -> Ok (x, rest)
+  | x :: rest ->
+    let* (found, new_rest) = remove_first matches rest in
+    Ok (found, x :: new_rest)
+let check_tool_call (core: t) (agent_name: Agent.name) (awaiting: Chat.Msg.tool_call Classified.t list) (msg_cls: Chat.Msg.t Classified.t)
+    : (Chat.Msg.tool_call Classified.t list * Chat.Msg.tool_call Classified.t, string) result
   =
-  let* agent_entry = Hashtbl.find_opt core.agents agent_name |> Option.to_result ~none:"Agent not found" in
+  let* agent_entry = Hashtbl.find_opt core.agents agent_name
+                     |> Option.to_result ~none:"Agent not found" in
   let* model = Hashtbl.find_opt core.models agent_entry.model_id
                |> Option.to_result ~none:"Model not found" in
   let* msg = Classified.get_payload model msg_cls in
-  let* tool_calls =
-    match msg with
-    | Chat.Msg.Assistant { content = _; tool_calls } -> Ok tool_calls
-    | _ -> Error "Message is not from assistant"
-  in
-  let* () =
-    List.fold_left (fun acc (tool_call: Chat.Msg.tool_call) ->
-        let* () = acc in
-        if List.mem tool_call.name agent_entry.allowed_tools then Ok ()
-        else Error ("Tool not allowed for agent: " ^ tool_call.name)
-      ) (Ok ()) tool_calls in
-  Ok(
-      Task.create (fun () ->
-          let rec run_calls acc (calls: Chat.Msg.tool_call list) =
-            match calls with
-            | [] -> Ok (List.rev acc)
-            | tool_call::rest ->
-               match Hashtbl.find_opt core.tools tool_call.name with
-               | None -> Error ("Tool not found: " ^ tool_call.name)
-               | Some tool_entry ->
-                  let* arg_json =
-                    try Ok (Yojson.Safe.from_string tool_call.args)
-                    with Yojson.Json_error msg -> Error ("Invalid JSON args for tool " ^ tool_call.name ^ ": " ^ msg)
-                  in
-                  let* task = tool_entry.apply arg_json in
-                  let* result_json = Task.run task in
-                  let result_str = Yojson.Safe.to_string result_json in
-                  let result_msg = Chat.Msg.Tool { tool_call_id = tool_call.id; content = result_str } in
-                  let result = Classified.gen_payload (Classified.get_level msg_cls) result_msg in
-                  run_calls (result::acc) rest
-          in
-          run_calls [] tool_calls)
-    )
+  match msg with
+  | Chat.Msg.Tool { id; _ } ->
+     let* (found, rest) =
+       remove_first (fun (call: Chat.Msg.tool_call Classified.t) ->
+           match Classified.get_payload model call with
+           | Ok payload -> payload.id = id
+           | Error _ -> false
+         ) awaiting in
+     Ok (rest, found)
+  | _ -> Error "Message is not from tool"
 
 let gen_public_payload (payload: 'a) : 'a Classified.t =
   { Classified.level = Classified.Public; payload }

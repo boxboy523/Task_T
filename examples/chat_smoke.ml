@@ -12,19 +12,28 @@ let () =
         "model", `String "Inkling 2 Mini";
         "location", `String "local";
       ];
+    ];
+    "agents", `List [
+      `Assoc [ "name", `String "chat"; "model_id", `String model_id ];
     ] ]
   in
   let result =
     let* core = Core.from_json config in
     let history = Convo.from_system_prompt "You are a helpful assistant." in
-    let* agent = Convo.gen_agent core model_id history
+    let* agent = Convo.gen_agent core "chat" (Convo.Ready history)
                  |> Option.to_result ~none:"Agent not found" in
     let user_message = Core.gen_public_payload (Chat.Msg.User "It's raining today.") in
     let* updated_agent = Agent.run agent user_message in
+    let* () =
+      match Agent.state updated_agent with
+      | Convo.Ready _ -> Ok ()
+      | Convo.Awaiting _ -> Error "Unexpected tool request in text-only example"
+    in
     let user_message2 = Core.gen_public_payload (Chat.Msg.User "What is the weather like today?") in
     let* updated_agent = Agent.run updated_agent user_message2 in
-    let updated_history = Agent.state updated_agent in
-    Ok updated_history
+    match Agent.state updated_agent with
+    | Convo.Ready history -> Ok history
+    | Convo.Awaiting _ -> Error "Unexpected tool request in text-only example"
   in
   match result with
   | Ok history ->
