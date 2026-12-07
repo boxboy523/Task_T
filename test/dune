@@ -1,3 +1,9 @@
 (test
  (name workflow_test)
- (libraries taskt))
+ (modules workflow_test)
+ (libraries taskt lwt.unix))
+
+(test
+ (name chat_test)
+ (modules chat_test)
+ (libraries taskt cohttp-lwt-unix conduit-lwt conduit-lwt-unix lwt.unix))

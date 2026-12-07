@@ -19,7 +19,7 @@ let tool root : (string, string) Tool.t =
       "additionalProperties", `Bool false;
     ];
     decode_args;
-    func = (fun path -> Task.create (fun () ->
+    func = (fun path -> Lwt.return (
       try
         let content = read_beneath root path in
         if String.is_valid_utf_8 content then Ok content else Error "File is not UTF-8 text"

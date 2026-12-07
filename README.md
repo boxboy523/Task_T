@@ -1,170 +1,34 @@
 # Task<T>
 
-> Typed zero-trust runtime for agentic workflows.
+> An experimental zero-trust orchestrator for multi-model workflows.
 
-**Work in progress.**
+**Status: OCaml/Dune prototype.**
 
-LLM agents are useful, but they are not trusted execution environments.
+Task<T> treats model outputs as untrusted proposals, not as authority to act. The goal is to put a deterministic core between models and external I/O so it can answer two separate questions:
 
-Hallucinations, prompt injection, and cloud model privacy make it dangerous to give an agent unrestricted access to data and effects.
+- **Data access:** May this model receive this data? Permission to read a file does not imply permission to send its contents to a model.
+- **Action authorization:** May this agent perform this operation on this resource with these arguments?
 
-Task<T> explores a different approach:
+The current direction is to enforce these policies at runtime boundaries. OCaml types help represent tasks, state, and classified data; they do not statically prove the security of an entire workflow. See [PLAN.org](PLAN.org) for the design and its limits.
 
-**Models are functions. Workflows are programs. Permissions are enforced by types.**
+## What's implemented
 
-## Idea
+- **Tasks and agents:** `Task` provides synchronous, lazy computations. Running a task again recomputes its result. `Agent` wraps a stateful computation, and `Task.bind` can connect agents in sequence.
+- **Model calls:** `Core` loads model and agent configuration from JSON and sends chat requests to OpenAI-compatible endpoints. On this path, `Public` data can go to any configured model, `Private` data only to models configured as `Local`, and `Secret` data to none. `Local` is a configuration label, not a sandbox.
+- **Tool calls:** The core advertises only the tools allowed for the agent and checks model-requested tool names against that allowlist. `Convo` can wait for tool results and match them by call ID before continuing. The built-in `adder` can run on its own, but the core does not yet execute model-requested tools and feed the results back into the conversation.
 
-Agent workflows are expressed as typed computations and compiled into an explicit execution graph.
+The prototype does not yet provide general I/O mediation or execution isolation. The browser UI in [`docs/`](docs/) uses a mock API and is not connected to the OCaml core.
 
-```scala
-val analysis =
-  localReasoner(repo)
+## Build and test
 
-val patch =
-  coder(analysis)
+Use the Nix development shell defined in [`flake.nix`](flake.nix):
 
-val result =
-  runTests(patch)
+```sh
+nix develop
+dune build @all
+dune runtest
 ```
 
-LLMs perform probabilistic reasoning, while deterministic runtime rules control information flow and side effects.
+The tests cover task evaluation, sequential agent composition and state updates, and the `adder` tool's schema, results, and argument validation. They do not require a model server.
 
-## Core types
-
-```scala
-Task[T]
-```
-
-A lazy computation that produces `T` when executed.
-
-```scala
-Agent[D, I, O]
-```
-
-A computation from `I` to `O` running inside an execution domain `D`.
-
-Domains may describe properties such as:
-
-```text
-Cloud / Local
-Networked / Sandboxed
-Probabilistic / Deterministic
-```
-
-```scala
-Effect[E, T]
-```
-
-A computation that performs effect `E` and produces `T`.
-
-```scala
-Secure[L, T]
-```
-
-Data protected by a security level.
-
-```text
-Public < Private < Secret
-```
-
-Security levels may only flow upward implicitly.
-
-```scala
-Trusted[T]
-Untrusted[T]
-```
-
-Whether data is trusted enough to be consumed by ordinary agents.
-
-`Trusted[T]` does not mean that every statement inside `T` is objectively true. It means the data passed the workflow's trust policy and is considered free from obvious malicious manipulation, prompt injection, or intentionally misleading input.
-
-## Zero-trust by construction
-
-```scala
-val repo:
-  Secure[Secret, Trusted[Repo]] =
-    workspace.repo
-
-cloudAgent(repo)
-```
-
-```text
-Type error:
-Secret data cannot flow into a Cloud execution domain.
-```
-
-External data can also remain untrusted until explicitly verified.
-
-```scala
-val page:
-  Untrusted[WebPage] =
-    readWeb(url)
-
-agent(page)
-```
-
-```text
-Type error:
-Agent requires Trusted input.
-```
-
-## Effects are explicit
-
-LLMs do not directly mutate the environment.
-
-```scala
-generatePatch :
-  Analysis
-  -> Task[Candidate[Patch]]
-
-verify :
-  Candidate[Patch]
-  -> Task[Verified[Patch]]
-
-applyPatch :
-  Verified[Patch]
-  -> Task[Effect[FileWrite, RepoState]]
-```
-
-Reasoning may be probabilistic.
-
-Effects are not.
-
-## Execution graph
-
-A workflow is executed as a typed graph rather than an opaque sequence of agent messages.
-
-```text
-Issue + Repo
-    │
-    ▼
- Analyze
-    │
-    ├──▶ Local Coder ──┐
-    │                  │
-    └──▶ Cloud Coder ──┤
-                       ▼
-                    Verify
-                       │
-                       ▼
-                 Apply + Test
-```
-
-This makes parallel execution, retries, model replacement, isolated Git worktrees, replay, and policy enforcement explicit runtime operations.
-
-## Status
-
-Currently in the design / prototype stage.
-
-The initial focus is:
-
-- Scala 3 embedded DSL
-- typed task graph
-- local and OpenAI-compatible model backends
-- explicit security and trust boundaries
-- effect-controlled execution
-- parallel agent workflows
-- Git worktree isolation
-- execution graph inspection
-
-The type system and runtime model are still experimental.
+[`examples/chat_smoke.ml`](examples/chat_smoke.ml) is a separate, text-only smoke example. It requires a reachable OpenAI-compatible model server matching the endpoint and model configured in that file. Once configured, run it from the development shell with `dune exec examples/chat_smoke.exe`.

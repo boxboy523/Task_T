@@ -25,7 +25,7 @@ let extract_tool_calls (core: Registry.t) (agent : Agent.name) (msg_cls: Chat.Ms
   | _ -> Error "Message is not from assistant"
 
 let run_tool_call (core : Registry.t) (pending : pending_tool_call)
-    : ((Chat.Msg.t Classified.t, string) result Task.t, string) result =
+    : ((Chat.Msg.t Classified.t, string) Lwt_result.t, string) result =
   let* agent = Hashtbl.find_opt core.agents pending.agent_name
                |> Option.to_result ~none:"Agent not found" in
   let* call = Classified.unwrap_public pending.call
@@ -44,10 +44,13 @@ let run_tool_call (core : Registry.t) (pending : pending_tool_call)
     let* model = Hashtbl.find_opt core.models agent.model_id
                  |> Option.to_result ~none:"Model not found" in
     let* () = Classified.get_payload model (Classified.gen_payload level ()) in
-    Ok (Task.create (fun () ->
-      let* task = tool.apply agent args in
-      let* result = Task.run task in
-      let message =
-        Chat.Msg.Tool { id = call.id; content = Yojson.Safe.to_string result }
-      in
-      Ok (Classified.gen_payload level message)))
+    let open Lwt_result.Syntax in
+    Ok (
+        let* task = Lwt_result.lift(tool.apply agent args) in
+        let* result = task in
+        let msg =
+          Chat.Msg.Tool { id = call.id; content = Yojson.Safe.to_string result }
+        in
+        let msg_cls = Classified.gen_payload level msg in
+        Lwt.return (Ok msg_cls)
+      )

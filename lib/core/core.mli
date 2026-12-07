@@ -8,7 +8,7 @@ type t
 
 val run_turn :
   t -> Agent.name -> Chat.Msg.t Classified.t list ->
-  (Chat.Msg.t Classified.t list, string) result Task.t
+  (Chat.Msg.t Classified.t list, string) Lwt_result.t
 
 val response_to_msg : Chat.Response.t Classified.t -> Chat.Msg.t Classified.t option
 

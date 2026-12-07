@@ -8,7 +8,7 @@ type agent_entry = {
 type tool_entry = {
     schema: Yojson.Safe.t;
     result_level: agent_entry -> Yojson.Safe.t -> (Classified.level, string) result;
-    apply: agent_entry -> Yojson.Safe.t -> ((Yojson.Safe.t, string) result Task.t, string) result;
+    apply: agent_entry -> Yojson.Safe.t -> ((Yojson.Safe.t, string) Lwt_result.t, string) result;
   }
 
 type t = {

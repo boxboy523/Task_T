@@ -2,8 +2,7 @@ type agent = ((int * int), int option) Agent.t
 
 let gen_agent () : agent =
   Agent.create (Agent.Bulitin) (
-      fun _s (a, b) ->
-      Task.create (fun () -> Ok (Some (a + b)))
+      fun _s (a, b) -> Lwt_result.return (Some (a + b))
     ) None
 
 let tool : ((int * int), int option) Tool.t =
@@ -26,11 +25,7 @@ let tool : ((int * int), int option) Tool.t =
       | _ -> Error "Expected exactly two integer fields: a and b.");
     func = (fun i ->
       let agent = gen_agent () in
-      Task.map (fun agent_result ->
-          Result.map (fun agent ->
-              Agent.state agent) agent_result
-        )
-        (Agent.apply agent i)
+      Lwt_result.map Agent.state (Agent.apply agent i)
     );
     encode_result = (function
       | Some sum -> `Int sum

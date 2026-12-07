@@ -1,0 +1,3 @@
+(executable
+ (name server)
+ (libraries taskt cohttp-lwt-unix conduit-lwt conduit-lwt-unix lwt.unix yojson))

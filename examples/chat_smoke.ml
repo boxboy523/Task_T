@@ -1,6 +1,6 @@
 open Taskt
 
-let ( let* ) = Result.bind
+let ( let* ) = Lwt_result.bind
 
 let print_message message =
   match Core.Classified.unwrap_public message with
@@ -15,14 +15,14 @@ let print_message message =
       Printf.printf "[tool result %s] %s\n%!" id content
   | None -> print_endline "[non-public message hidden]"
 
-let run working_directory =
+let run endpoint model working_directory =
   let model_id = "local-reasoner" in
   let config : Yojson.Safe.t =
     `Assoc [ "models", `List [
       `Assoc [
         "id", `String model_id;
-        "endpoint", `String "http://desktop:8080/v1/chat/completions";
-        "model", `String "Qwen4-KO-Gate";
+        "endpoint", `String endpoint;
+        "model", `String model;
         "location", `String "local";
       ];
     ];
@@ -38,15 +38,16 @@ let run working_directory =
     ] ]
   in
   let result =
-    let* core = Core.from_json config in
+    let* core = Lwt_result.lift (Core.from_json config) in
     let history = Convo.from_system_prompt "You are a helpful assistant." in
-    let* agent = Convo.gen_agent core "chat" history
-                 |> Option.to_result ~none:"Agent not found" in
+    let* agent = Lwt_result.lift (Convo.gen_agent core "chat" history
+                 |> Option.to_result ~none:"Agent not found") in
     let user_message = Core.gen_public_payload (Chat.Msg.User
       "Read PLAN.org. According to the implementation section, what language and build tool does the project use?") in
-    let* updated_agent = Agent.run agent user_message in
+    let* updated_agent = Agent.apply agent user_message in
     let history = Agent.state updated_agent in
     List.iter print_message history;
+    Lwt_result.lift (
     match List.rev history with
     | reply :: result :: request :: _ ->
         (match Core.Classified.unwrap_public reply,
@@ -58,11 +59,17 @@ let run working_directory =
            when String.trim text <> "" && List.exists (fun (call : Chat.Msg.tool_call) ->
              call.name = "read_file" && call.id = id) tool_calls -> Ok ()
          | _ -> Error "Expected a public read_file result and a final answer")
-    | _ -> Error "Expected a read_file call, a result, and a final answer"
+    | _ -> Error "Expected a read_file call, a result, and a final answer")
   in
   result
 
 let () =
+  let endpoint, model = match Array.to_list Sys.argv with
+    | [_] -> "http://desktop:8080/v1/chat/completions", "Qwen4-KO-Gate"
+    | [_; endpoint; model] -> endpoint, model
+    | _ -> prerr_endline "Usage: chat_smoke.exe [MODEL_ENDPOINT MODEL_NAME]"; exit 2
+  in
+  Resolver_lwt.set_service ~f:Resolver_lwt_unix.static_service Resolver_lwt_unix.system;
   (* Stage only the sample document, not the rest of the repository. *)
   let marker = Filename.temp_file "taskt-plan-smoke-" "" in
   let workspace = marker ^ ".workspace" in
@@ -75,7 +82,7 @@ let () =
         Unix.rmdir workspace) (fun () ->
         let contents = In_channel.with_open_bin "PLAN.org" In_channel.input_all in
         Out_channel.with_open_bin destination (fun ch -> output_string ch contents);
-        run workspace))
+        Lwt_main.run (run endpoint model workspace)))
   in
   match result with
   | Ok () -> ()

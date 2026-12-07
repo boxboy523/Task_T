@@ -39,7 +39,7 @@ let response_to_msg (response: Chat.Response.t Classified.t) : Chat.Msg.t Classi
     ) response |> Classified.sequence_option
 
 let send_chat (core: t) (agent_name: Agent.name) (history: Chat.Msg.t Classified.t list)
-    : (((Chat.Msg.t Classified.t * pending_tool_call list), string) result Task.t, string) result =
+    : (((Chat.Msg.t Classified.t * pending_tool_call list), string) Lwt_result.t, string) result =
   let* agent_entry = Hashtbl.find_opt core.agents agent_name |> Option.to_result ~none:"Agent not found" in
   let* model = Hashtbl.find_opt core.models agent_entry.model_id
                |> Option.to_result ~none:"Model not found" in
@@ -47,41 +47,41 @@ let send_chat (core: t) (agent_name: Agent.name) (history: Chat.Msg.t Classified
   let* chat_request = gen_chat_request model tool_schemes history in
   let level = Classified.get_level chat_request in
   let* request = Classified.get_payload model chat_request in
+  let ( let*?) result f = Lwt_result.bind (Lwt_result.lift result) f in
+  let open Lwt_result.Syntax in
   Ok (
-      Task.create
+        Lwt.catch
         (fun () ->
-          let* body =
-            try Lwt_main.run (Chat.Request.send model.connection request)
-            with
-            | Unix.Unix_error (err, op, _) ->
-               Error (Printf.sprintf "Unix error in %s: %s" op (Unix.error_message err))
-          in
-          let* response = Chat.Response.parse body in
+          let* body = Chat.Request.send model.connection request in
+          let*? response = Chat.Response.parse body in
           let response = Classified.gen_payload level response in
-          let* msg = response_to_msg response |> Option.to_result ~none:"No message in response" in
-          let* pending = Tool_call.extract_tool_calls core agent_name msg in
-          Ok (msg, pending)))
-
+          let*? msg = response_to_msg response |> Option.to_result ~none:"No message in response" in
+          let*? pending = Tool_call.extract_tool_calls core agent_name msg in
+          Lwt.return (Ok (msg, pending)))
+        (function
+         | Lwt.Canceled -> Lwt.fail Lwt.Canceled
+         | exn -> Lwt.return (Error ("Chat request failed: " ^ Printexc.to_string exn))))
 let run_turn core agent_name history =
+  let open Lwt_result.Syntax in
   let rec run_tools acc = function
-    | [] -> Ok (List.rev acc)
+    | [] -> Lwt.return(Ok (List.rev acc))
     | call :: rest ->
-        let* task = Tool_call.run_tool_call core call in
-        let* result = Task.run task in
-        run_tools (result :: acc) rest
+       let* task = Lwt_result.lift (Tool_call.run_tool_call core call) in
+       let* result = task in
+       run_tools (result :: acc) rest
   in
   let rec loop remaining history =
-    let* task = send_chat core agent_name history in
-    let* (message, pending) = Task.run task in
+    let* task = Lwt_result.lift(send_chat core agent_name history) in
+    let* (message, pending) = task in
     let history = history @ [message] in
     match pending with
-    | [] -> Ok history
-    | _ when remaining = 0 -> Error "Tool round limit exceeded"
+    | [] -> Lwt.return_ok history
+    | _ when remaining = 0 -> Lwt.return_error "Tool round limit exceeded"
     | _ ->
         let* results = run_tools [] pending in
         loop (remaining - 1) (history @ results)
   in
-  Task.create (fun () -> loop 4 history)
+  loop 5 history
 
 let gen_public_payload (payload: 'a) : 'a Classified.t =
   { Classified.level = Classified.Public; payload }

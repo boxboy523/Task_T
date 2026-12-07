@@ -3,21 +3,6 @@ open Taskt
 let check label condition =
   if not condition then failwith label
 
-(* 작업을 만들거나 map해도 실행되지 않고, run할 때마다 다시 실행된다. *)
-let test_task () =
-  let executions = ref 0 in
-  let task =
-    Task.create (fun () ->
-      incr executions;
-      21)
-  in
-  let doubled = Task.map (fun value -> value * 2) task in
-  check "create/map must not execute the task" (!executions = 0);
-  check "map must transform the result" (Task.run doubled = 42);
-  check "the original task must execute once" (!executions = 1);
-  check "a task can execute again" (Task.run doubled = 42);
-  check "results are not cached" (!executions = 2)
-
 let expect_ok = function
   | Ok value -> value
   | Error message -> failwith message
@@ -27,50 +12,60 @@ let test_agent_workflow () =
   let events = ref [] in
   let normalize =
     Agent.create Agent.Bulitin (fun _state input ->
-      Task.create (fun () ->
-        events := !events @ [ "normalize" ];
-        Ok (String.trim input))) ""
+      let open Lwt.Syntax in
+      let* () = Lwt.pause () in
+      events := !events @ [ "normalize" ];
+      Lwt_result.return (String.trim input)) ""
   in
   let measure =
     Agent.create Agent.Bulitin (fun _state input ->
-      Task.create (fun () ->
-        events := !events @ [ "measure" ];
-        Ok (String.length input))) 0
+      events := !events @ [ "measure" ];
+      Lwt_result.return (String.length input)) 0
   in
   let workflow =
-    Agent.apply normalize "  hello  "
-    |> Task.bind (fun result ->
-      match result with
-      | Error message -> Task.create (fun () -> Error message)
-      | Ok updated -> Agent.apply measure (Agent.state updated))
+    Lwt_result.bind (Agent.apply normalize "  hello  ") (fun updated ->
+      Agent.apply measure (Agent.state updated))
   in
-  check "building the workflow must not execute its tasks" (!events = []);
-  let updated = Task.run workflow |> expect_ok in
+  check "measure must wait for the pending normalize step" (!events = []);
+  let updated = Lwt_main.run workflow |> expect_ok in
   let result = Agent.state updated in
   check "the second agent must receive the first agent's state" (result = 5);
   check "agents must execute in order"
     (!events = [ "normalize"; "measure" ]);
   Printf.printf "Agent workflow: trim -> length = %d\n" result
 
-let test_agent_run () =
+let test_agent_apply () =
   let executions = ref 0 in
   let accumulator =
     Agent.create Agent.Bulitin (fun state input ->
-      Task.create (fun () ->
-        incr executions;
-        Ok (state + input))) 0
+      incr executions;
+      Lwt_result.return (state + input)) 0
   in
-  let first = Agent.run accumulator 21 |> expect_ok in
-  check "Agent.run must execute the task once" (!executions = 1);
-  let second = Agent.run first 21 |> expect_ok in
-  check "the next run must use the updated state" (Agent.state second = 42);
+  let first = Lwt_main.run (Agent.apply accumulator 21) |> expect_ok in
+  check "Agent.apply must execute the step once" (!executions = 1);
+  let second = Lwt_main.run (Agent.apply first 21) |> expect_ok in
+  check "the next apply must use the updated state" (Agent.state second = 42);
   check "the first update must remain unchanged" (Agent.state first = 21);
-  check "the initial agent must remain unchanged" (Agent.state accumulator = 0)
+  check "the initial agent must remain unchanged" (Agent.state accumulator = 0);
+  let events = ref [] in
+  let accumulator = Agent.create Agent.Bulitin (fun state input ->
+    let open Lwt.Syntax in
+    let* () = Lwt.pause () in
+    events := !events @ [input];
+    if input < 0 then Lwt_result.fail "negative input"
+    else Lwt_result.return (state + input)) 0 in
+  let updated = Lwt_main.run (Agent.apply_multi_step accumulator [1; 2; 3]) |> expect_ok in
+  check "multi-step applies inputs sequentially"
+    (Agent.state updated = 6 && !events = [1; 2; 3]);
+  events := [];
+  let result = Lwt_main.run (Agent.apply_multi_step accumulator [1; -1; 3]) in
+  check "multi-step stops on Error without running later inputs"
+    (result = Error "negative input" && !events = [1; -1])
 
 let test_adder () =
   let initial = Adder.gen_agent () in
-  let first = Agent.run initial (2, 3) |> expect_ok in
-  let second = Agent.run first (4, -4) |> expect_ok in
+  let first = Lwt_main.run (Agent.apply initial (2, 3)) |> expect_ok in
+  let second = Lwt_main.run (Agent.apply first (4, -4)) |> expect_ok in
   check "adder must preserve its empty initial state"
     (Agent.state initial = None);
   check "adder must sum both inputs" (Agent.state first = Some 5);
@@ -92,7 +87,11 @@ let test_adder_tool_desc () =
   | _ -> failwith "tool description must be a JSON object"
 
 let test_adder_tool_run () =
-  let run fields = Tool.run Adder.tool (`Assoc fields) in
+  let run fields =
+    match Tool.apply Adder.tool (`Assoc fields) with
+    | Error message -> Error message
+    | Ok task -> Lwt_main.run task
+  in
   check "adder tool must return the sum as a JSON integer"
     (run [ "a", `Int 2; "b", `Int 3 ] = Ok (`Int 5));
   check "adder tool must accept either field order and preserve zero"
@@ -119,8 +118,8 @@ let test_tool_permissions () =
   let executions = ref 0 in
   let adder = Hashtbl.find core.tools "adder" in
   Hashtbl.replace core.tools "adder" { adder with apply = (fun agent args ->
-    let task = adder.apply agent args |> expect_ok in
-    Ok (Task.create (fun () -> incr executions; Task.run task))) };
+    incr executions;
+    adder.apply agent args) };
   let response = Chat.Response.parse {|
     { "id": "response_1", "object": "chat.completion", "created": 0, "model": "stub",
       "choices": [{ "index": 0, "finish_reason": "tool_calls",
@@ -142,8 +141,7 @@ let test_tool_permissions () =
     | _ -> failwith "expected one allowed tool call"
   in
   let task = Tool_call.run_tool_call core pending |> expect_ok in
-  check "building the allowed tool task must not execute it" (!executions = 0);
-  let result = Task.run task |> expect_ok in
+  let result = Lwt_main.run task |> expect_ok in
   check "an allowed tool must execute once and preserve the call ID"
     (!executions = 1 && Classified.unwrap_public result =
       Some (Chat.Msg.Tool { id = "call_1"; content = "180" }));
@@ -152,7 +150,7 @@ let test_tool_permissions () =
   executions := 0;
   (match Tool_call.run_tool_call core pending with
    | Error message -> check "execution must recheck permissions" (Error message = denied)
-   | Ok task -> ignore (Task.run task); failwith "revoked tool permission was accepted");
+   | Ok task -> ignore (Lwt_main.run task); failwith "revoked tool permission was accepted");
   check "a revoked tool call must not execute the tool" (!executions = 0)
 
 let test_read_file () =
@@ -198,14 +196,14 @@ let test_read_file () =
       | [call] -> Tool_call.run_tool_call core call
       | _ -> failwith "expected one read_file call"
     in
-    let read path = Result.bind (prepare "reader" path) Task.run in
+    let read path = Result.bind (prepare "reader" path) Lwt_main.run in
     let output = read "note.txt" |> expect_ok in
     let model = Hashtbl.find core.models "local" in
     check "read_file must return scoped contents as a private tool result"
       (Classified.get_level output = Classified.Private &&
        Classified.get_payload model output =
          Ok (Chat.Msg.Tool { id = "read_1"; content = "\"workspace note\"" }));
-    let public_result = Result.bind (prepare "remote" "public.txt") Task.run |> expect_ok in
+    let public_result = Result.bind (prepare "remote" "public.txt") Lwt_main.run |> expect_ok in
     check "an explicitly public file produces a public result"
       (Classified.unwrap_public public_result =
          Some (Chat.Msg.Tool { id = "read_1"; content = "\"public note\"" }));
@@ -213,19 +211,18 @@ let test_read_file () =
       check ("read_file must deny path: " ^ path) (Result.is_error (prepare "reader" path)))
       ["../" ^ Filename.basename outside; outside; "unlisted.txt"];
     check "a listed symlink is still blocked by the filesystem guard"
-      (Result.is_error (Task.run (prepare "reader" "link.txt" |> expect_ok)));
+      (Result.is_error (Lwt_main.run (prepare "reader" "link.txt" |> expect_ok)));
     check "a missing readable_paths list denies reads by default"
       (Result.is_error (prepare "empty" "public.txt"));
     check "a private file must not create an execution task for a cloud model"
       (Result.is_error (prepare "remote" "note.txt")))
 
 let () =
-  test_task ();
   test_agent_workflow ();
-  test_agent_run ();
+  test_agent_apply ();
   test_adder ();
   test_adder_tool_desc ();
   test_adder_tool_run ();
   test_tool_permissions ();
   test_read_file ();
-  print_endline "All Task/Agent/Tool tests passed."
+  print_endline "All Agent/Tool tests passed."
