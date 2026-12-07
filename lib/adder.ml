@@ -23,6 +23,7 @@ let tool : ((int * int), int option) Tool.t =
       | `Assoc [("a", `Int a); ("b", `Int b)]
       | `Assoc [("b", `Int b); ("a", `Int a)] -> Ok (a, b)
       | _ -> Error "Expected exactly two integer fields: a and b.");
+    required_permissions = (fun _ -> []);
     func = (fun i ->
       let agent = gen_agent () in
       Lwt_result.map Agent.state (Agent.apply agent i)

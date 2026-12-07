@@ -190,7 +190,10 @@ function addBubble(role, { content, level }) {
   messages.scrollTop = messages.scrollHeight;
 }
 
+let sessionId = null;
+
 function reset() {
+  sessionId = null;
   const empty = document.createElement('p');
   empty.className = 'empty';
   empty.textContent = '메시지를 입력하거나 아래 예제를 실행하세요.';
@@ -214,7 +217,8 @@ async function submit(message) {
   highlight();
   setStatus('실행 중…');
   try {
-    const result = await sendTurn(content);
+    const result = await sendTurn(content, sessionId);
+    sessionId = result.session_id;
     for (const event of result.events) {
       highlight(event.edge === 'model' ? 'local' : event.edge);
       addTrace(event.text);
