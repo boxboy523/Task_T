@@ -1,81 +1,10 @@
 module Classified = Classified
 
-type agent_entry = {
-    model_id: Model.id;
-    allowed_tools: Tool.name list;
-  }
-
-type tool_entry = {
-    schema: Yojson.Safe.t;
-    apply: (Yojson.Safe.t -> ((Yojson.Safe.t, string) result Task.t, string) result)
-      [@warning "-69"];
-  }
-
-type t = {
-    models: (Model.id, Model.t) Hashtbl.t;
-    tools: (Tool.name, tool_entry) Hashtbl.t;
-    agents: (Agent.name, agent_entry) Hashtbl.t;
-  }
+type t = Registry.t
 
 let ( let* ) = Result.bind
 
-let from_json (json: Yojson.Safe.t) : (t, string) result =
-  let open Yojson.Safe.Util in
-  let optional_list field json =
-    match member field json with
-    | `Null -> []
-    | value -> to_list value
-  in
-  let register kind table name entry =
-    if Hashtbl.mem table name then Error ("Duplicate " ^ kind ^ ": " ^ name)
-    else Ok (Hashtbl.add table name entry)
-  in
-  let rec load f = function
-    | [] -> Ok ()
-    | item :: rest ->
-        let* () = f item in
-        load f rest
-  in
-  try
-    let models = Hashtbl.create 0 in
-    let tools = Hashtbl.create 0 in
-    let agents = Hashtbl.create 0 in
-    let* () = load (fun entry ->
-      let* model = Model.from_json entry in
-      register "model" models model.id model
-    ) (json |> member "models" |> to_list) in
-    let* () = load (fun entry ->
-      let name = to_string entry in
-      let tool = Adder.tool in
-      if name <> tool.name then Error ("Unknown built-in tool: " ^ name)
-      else register "tool" tools name
-        { schema = Tool.desc tool; apply = Tool.apply tool }
-    ) (optional_list "tools" json) in
-    let* () = load (fun entry ->
-      let name = entry |> member "name" |> to_string in
-      let model_id = entry |> member "model_id" |> to_string in
-      let allowed_tools = optional_list "allowed_tools" entry |> List.map to_string in
-      if not (Hashtbl.mem models model_id) then
-        Error ("Agent " ^ name ^ " references unknown model: " ^ model_id)
-      else
-        match List.find_opt (fun tool -> not (Hashtbl.mem tools tool)) allowed_tools with
-        | Some tool -> Error ("Agent " ^ name ^ " references unregistered tool: " ^ tool)
-        | None -> register "agent" agents name { model_id; allowed_tools }
-    ) (optional_list "agents" json) in
-    Ok { models; tools; agents }
-  with Type_error (message, _) -> Error ("Invalid core config: " ^ message)
-
-
-let gen_tool_schemes (core: t) (tool_names: Tool.name list) : (Yojson.Safe.t list, string) result =
-  let rec aux acc = function
-    | [] -> Ok (List.rev acc)
-    | name::rest ->
-      match Hashtbl.find_opt core.tools name with
-      | None -> Error ("Tool not found: " ^ name)
-      | Some tool_entry ->
-        aux (tool_entry.schema :: acc) rest
-  in
-  aux [] tool_names
+let from_json = Registry.from_json
 
 let gen_chat_request
       (model: Model.t)
@@ -100,13 +29,21 @@ let gen_chat_request
       payload = { Chat.Request.messages = history; tools = tool_schemes; max_tokens = model.max_tokens }
     }
 
+type pending_tool_call = Tool_call.pending_tool_call
+
+let response_to_msg (response: Chat.Response.t Classified.t) : Chat.Msg.t Classified.t option =
+  Classified.map (fun (r: Chat.Response.t) ->
+      match r.choices with
+      | [] -> None
+      | choice::_ -> Some (choice.message)
+    ) response |> Classified.sequence_option
 
 let send_chat (core: t) (agent_name: Agent.name) (history: Chat.Msg.t Classified.t list)
-    : ((Chat.Response.t Classified.t, string) result Task.t, string) result =
+    : (((Chat.Msg.t Classified.t * pending_tool_call list), string) result Task.t, string) result =
   let* agent_entry = Hashtbl.find_opt core.agents agent_name |> Option.to_result ~none:"Agent not found" in
   let* model = Hashtbl.find_opt core.models agent_entry.model_id
                |> Option.to_result ~none:"Model not found" in
-  let* tool_schemes = gen_tool_schemes core agent_entry.allowed_tools in
+  let* tool_schemes = Registry.gen_tool_schemes core agent_entry.allowed_tools in
   let* chat_request = gen_chat_request model tool_schemes history in
   let level = Classified.get_level chat_request in
   let* request = Classified.get_payload model chat_request in
@@ -120,61 +57,33 @@ let send_chat (core: t) (agent_name: Agent.name) (history: Chat.Msg.t Classified
                Error (Printf.sprintf "Unix error in %s: %s" op (Unix.error_message err))
           in
           let* response = Chat.Response.parse body in
-          Ok(Classified.gen_payload level response)))
+          let response = Classified.gen_payload level response in
+          let* msg = response_to_msg response |> Option.to_result ~none:"No message in response" in
+          let* pending = Tool_call.extract_tool_calls core agent_name msg in
+          Ok (msg, pending)))
 
-let response_to_msg (response: Chat.Response.t Classified.t) : Chat.Msg.t Classified.t option =
-  Classified.map (fun (r: Chat.Response.t) ->
-      match r.choices with
-      | [] -> None
-      | choice::_ -> Some (choice.message)
-    ) response |> Classified.sequence_option
-
-let extract_tool_calls (core: t) (agent : Agent.name) (msg_cls: Chat.Msg.t Classified.t)
-    : (Chat.Msg.tool_call Classified.t list, string) result =
-  let* agent_entry = Hashtbl.find_opt core.agents agent |> Option.to_result ~none:"Agent not found" in
-  let* model = Hashtbl.find_opt core.models agent_entry.model_id
-               |> Option.to_result ~none:"Model not found" in
-  let* msg = Classified.get_payload model msg_cls in
-  match msg with
-  | Chat.Msg.Assistant { content = _; tool_calls } ->
-     let* () =
-    List.fold_left (fun acc (tool_call: Chat.Msg.tool_call) ->
-            let* () = acc in
-            if List.mem tool_call.name agent_entry.allowed_tools then Ok ()
-            else Error ("Tool not allowed for agent: " ^ tool_call.name)
-        ) (Ok ()) tool_calls in
-     Ok (List.map (fun call -> Classified.gen_payload (Classified.get_level msg_cls) call) tool_calls)
-  | _ -> Error "Message is not from assistant"
-
-let rec remove_first matches = function
-  | [] -> Error "No matching tool call found"
-  | x :: rest when matches x -> Ok (x, rest)
-  | x :: rest ->
-    let* (found, new_rest) = remove_first matches rest in
-    Ok (found, x :: new_rest)
-let check_tool_call (core: t) (agent_name: Agent.name) (awaiting: Chat.Msg.tool_call Classified.t list) (msg_cls: Chat.Msg.t Classified.t)
-    : (Chat.Msg.tool_call Classified.t list * Chat.Msg.tool_call Classified.t, string) result
-  =
-  let* agent_entry = Hashtbl.find_opt core.agents agent_name
-                     |> Option.to_result ~none:"Agent not found" in
-  let* model = Hashtbl.find_opt core.models agent_entry.model_id
-               |> Option.to_result ~none:"Model not found" in
-  let* msg = Classified.get_payload model msg_cls in
-  match msg with
-  | Chat.Msg.Tool { id; _ } ->
-     let* (found, rest) =
-       remove_first (fun (call: Chat.Msg.tool_call Classified.t) ->
-           match Classified.get_payload model call with
-           | Ok payload -> payload.id = id
-           | Error _ -> false
-         ) awaiting in
-     Ok (rest, found)
-  | _ -> Error "Message is not from tool"
+let run_turn core agent_name history =
+  let rec run_tools acc = function
+    | [] -> Ok (List.rev acc)
+    | call :: rest ->
+        let* task = Tool_call.run_tool_call core call in
+        let* result = Task.run task in
+        run_tools (result :: acc) rest
+  in
+  let rec loop remaining history =
+    let* task = send_chat core agent_name history in
+    let* (message, pending) = Task.run task in
+    let history = history @ [message] in
+    match pending with
+    | [] -> Ok history
+    | _ when remaining = 0 -> Error "Tool round limit exceeded"
+    | _ ->
+        let* results = run_tools [] pending in
+        loop (remaining - 1) (history @ results)
+  in
+  Task.create (fun () -> loop 4 history)
 
 let gen_public_payload (payload: 'a) : 'a Classified.t =
   { Classified.level = Classified.Public; payload }
 
-let get_agent_id (core: t) (agent_name: Agent.name) : Model.id option =
-    match Hashtbl.find_opt core.agents agent_name with
-    | None -> None
-    | Some entry -> Some entry.model_id
+let get_agent_id = Registry.get_agent_id
