@@ -1,34 +1,39 @@
 # Task<T>
 
-> An experimental zero-trust orchestrator for multi-model workflows.
+An OCaml runtime that checks what each agent may read, send to a model, or execute. The browser demo lets you edit an agent graph, apply it, and try it in chat. No separate frontend build is needed.
 
-**Status: OCaml/Dune prototype.**
+## Run the demo
 
-Task<T> treats model outputs as untrusted proposals, not as authority to act. The goal is to put a deterministic core between models and external I/O so it can answer two separate questions:
-
-- **Data access:** May this model receive this data? Permission to read a file does not imply permission to send its contents to a model.
-- **Action authorization:** May this agent perform this operation on this resource with these arguments?
-
-The current direction is to enforce these policies at runtime boundaries. OCaml types help represent tasks, state, and classified data; they do not statically prove the security of an entire workflow. See [PLAN.org](PLAN.org) for the design and its limits.
-
-## What's implemented
-
-- **Tasks and agents:** `Task` provides synchronous, lazy computations. Running a task again recomputes its result. `Agent` wraps a stateful computation, and `Task.bind` can connect agents in sequence.
-- **Model calls:** `Core` loads model and agent configuration from JSON and sends chat requests to OpenAI-compatible endpoints. On this path, `Public` data can go to any configured model, `Private` data only to models configured as `Local`, and `Secret` data to none. `Local` is a configuration label, not a sandbox.
-- **Tool calls:** The core advertises only the tools allowed for the agent and checks model-requested tool names against that allowlist. `Convo` can wait for tool results and match them by call ID before continuing. The built-in `adder` can run on its own, but the core does not yet execute model-requested tools and feed the results back into the conversation.
-
-The prototype does not yet provide general I/O mediation or execution isolation. The browser UI in [`docs/`](docs/) uses a mock API and is not connected to the OCaml core.
-
-## Build and test
-
-Use the Nix development shell defined in [`flake.nix`](flake.nix):
+On Linux, install Nix with flakes enabled. From the repository root, as a non-root user:
 
 ```sh
 nix develop
-dune build @all
-dune runtest
+dune exec demo/server.exe
 ```
 
-The tests cover task evaluation, sequential agent composition and state updates, and the `adder` tool's schema, results, and argument validation. They do not require a model server.
+1. Open **http://127.0.0.1:8088/**. The editor starts with `main`, `writer`, and `tester` already connected.
+2. Enter your **API key value only** in the model node. The default is Gemini's OpenAI-compatible endpoint with `gemini-3.5-flash-lite`. You can replace the URL and model name with a tool-capable OpenAI-compatible model on a public HTTPS endpoint. No API key environment variable is needed.
+3. Select `main` as the chat agent and click **적용**. In the chat, send `Use adder to calculate 2 + 3.` and expand the `adder` result.
 
-[`examples/chat_smoke.ml`](examples/chat_smoke.ml) is a separate, text-only smoke example. It requires a reachable OpenAI-compatible model server matching the endpoint and model configured in that file. Once configured, run it from the development shell with `dune exec examples/chat_smoke.exe`.
+To try delegation, ask `main` to have `writer` create `files/check.py` with a simple assertion, then have `tester` run it. You can inspect the generated file in **파일 탐색기**. Sandboxed Python requires user namespaces and Bubblewrap on the host.
+
+If port `8088` is already taken, run `TASKT_DEMO_PORT=8089 dune exec demo/server.exe` and open **http://127.0.0.1:8089/**.
+
+## Build and test
+
+Run these commands from the Nix development shell. They don't require an API key or a running model server.
+
+```sh
+dune build @all
+dune runtest
+dune exec test/security_test.exe -- --sandbox
+```
+
+The last command runs all 30 [security scenarios](test/SECURITY.md), including actual Bubblewrap isolation. A separate [trusted local-model smoke example](examples/chat_smoke.ml) can be run with `dune exec examples/chat_smoke.exe -- MODEL_ENDPOINT MODEL_NAME`.
+
+## Deploy and understand the limits
+
+- [Demo and Netlify deployment guide](docs/README.md) — static frontend publication, HTTPS proxy, and backend settings. A Netlify-only upload does not run the OCaml API.
+- [Design notes](PLAN.org) — the runtime separates tool authorization from data disclosure. Agents have their own tool and file grants, and conflicting grades for the same normalized path are rejected within a Core configuration. These checks are enforced at runtime, not a static proof of whole-workflow security.
+
+The demo is anonymous and binds to loopback by default. Restrict access at the deployment boundary when sharing it; it is not intended as a public multi-tenant service.
