@@ -11,59 +11,95 @@
 <body>
   <main>
     <div class="workspace">
-      <section class="panel graph" aria-labelledby="graph-title">
-        <header class="panel-head graph-head">
-          <h2 id="graph-title">Task&lt;T&gt; <span class="badge">LOCAL DEMO</span></h2>
-          <div class="graph-controls"><button id="toggle-chat" type="button" aria-expanded="true" aria-controls="chat-panel">채팅</button></div>
-        </header>
-        <div class="canvas-scroll" tabindex="0" aria-label="워크플로 캔버스">
-          <div id="canvas">
-            <svg id="wires" aria-hidden="true"></svg>
-            <article class="node" data-node="chat" style="--x:42px;--y:155px">
-              <span class="node-kind">01 / INTERFACE</span><h3>Chat UI</h3>
-              <span class="port right" id="chat-out" data-port style="--port-y:61%"></span>
-              <span class="port right" id="chat-in" data-port style="--port-y:85%"></span>
-              <p>전송 · 표시</p>
-            </article>
-            <article class="node" data-node="agent" style="--x:278px;--y:155px">
-              <span class="node-kind">02 / AGENT</span><h3>채팅 에이전트</h3>
-              <span class="port left" id="agent-in" data-port style="--port-y:61%"></span>
-              <span class="port left" id="agent-out" data-port style="--port-y:85%"></span>
-              <span class="port right link-port" id="agent-model" data-port style="--port-y:36%"></span>
-              <span class="port right link-port" id="agent-tool" data-port style="--port-y:72%"></span>
-              <p>대화 이력 · 도구 요청</p>
-            </article>
-            <article class="node" data-node="local" style="--x:520px;--y:75px">
-              <span class="node-kind">03 / MODEL</span><h3>서버 설정 모델</h3>
-              <span class="port left link-port" id="local-in" data-port style="--port-y:50%"></span>
-            </article>
-            <article class="node" data-node="tool" style="--x:520px;--y:225px">
-              <span class="node-kind">04 / TOOLS</span><h3>adder · read_file</h3><p>덧셈 · PLAN.org 읽기</p>
-              <span class="port left link-port" id="tool-in" data-port style="--port-y:50%"></span>
-            </article>
-          </div>
-        </div>
-        <p class="connection-status">모델과 도구 권한은 서버에서 설정합니다.</p>
-        <section class="trace" aria-labelledby="trace-title">
-          <h3 id="trace-title">실행 로그</h3>
-          <ol id="trace" aria-live="polite"><li>메시지를 보내면 실행 단계가 여기에 표시됩니다.</li></ol>
-        </section>
-      </section>
-      <section class="panel chat" id="chat-panel" aria-labelledby="chat-title">
-        <header class="panel-head" id="chat-drag" title="드래그해서 채팅 창 이동"><h2 id="chat-title">Chat UI</h2><button type="button" id="reset" class="quiet">화면 지우기</button></header>
+      <section class="panel chat" id="chat-panel" aria-labelledby="chat-title" hidden>
+        <header class="panel-head" id="chat-drag" title="드래그해서 채팅 창 이동"><h2 id="chat-title">Chat UI</h2><button type="button" id="reset" class="quiet">대화 초기화</button></header>
         <div id="messages" role="log" aria-label="대화 내역"></div>
         <p id="status" role="status"></p>
         <div class="presets" aria-label="실행 예제">
           <button type="button" id="try-add">↗ 2 + 3 실행</button>
-          <button type="button" id="try-read">↗ PLAN.org 읽기</button>
+          <button type="button" id="try-read">↗ welcome.txt 읽기</button>
         </div>
         <form id="composer">
-          <p>Public 전용 · 요청마다 새 대화로 실행</p>
           <div class="input-row"><input id="prompt" type="text" aria-label="메시지" placeholder="예: 2 + 3은 얼마야?" maxlength="500" required><button id="send" type="submit">보내기</button></div>
         </form>
+        <details class="chat-trace"><summary>실행 로그</summary><ol id="trace" aria-live="polite"></ol></details>
         <button type="button" id="chat-resize" aria-label="채팅 창 크기 조절 (방향키 또는 드래그)" title="드래그해서 크기 조절"></button>
+      </section>
+      <section class="workflow-editor" id="workflow-editor" aria-labelledby="workflow-editor-title">
+        <header class="panel-head graph-head">
+          <h2 id="workflow-editor-title">Task&lt;T&gt; · 워크플로</h2>
+          <div class="graph-controls">
+            <label for="entry-agent">채팅 에이전트</label><select id="entry-agent"></select>
+            <button id="apply-workflow" type="button">적용</button>
+            <button id="toggle-chat" type="button" aria-expanded="false" aria-controls="chat-panel" hidden>채팅</button>
+          </div>
+        </header>
+        <p class="connection-status" id="apply-status" role="status"></p>
+        <div class="connection-status editor-connection-status">
+          <span id="editor-status" role="status"></span>
+          <span class="editor-port-legend" aria-label="연결점 색상 범례">
+            <span data-port-type="model">모델</span>
+            <span data-port-type="tool">도구 · 에이전트</span>
+            <span data-port-type="directory">디렉터리 설정</span>
+          </span>
+        </div>
+        <div class="editor-layout">
+          <aside class="editor-catalog" aria-labelledby="editor-catalog-title">
+            <h3 id="editor-catalog-title">카탈로그</h3>
+            <div id="editor-catalog-items"></div>
+          </aside>
+          <div class="canvas-scroll" aria-label="설정 캔버스" tabindex="0">
+            <div id="editor-canvas">
+              <svg id="editor-wire-layer" aria-hidden="true">
+                <defs>
+                  <marker id="editor-arrow-model" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                    <path d="M 0 0 L 10 5 L 0 10 Z"></path>
+                  </marker>
+                  <marker id="editor-arrow-tool" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                    <path d="M 0 0 L 10 5 L 0 10 Z"></path>
+                  </marker>
+                  <marker id="editor-arrow-directory" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+                    <path d="M 0 0 L 10 5 L 0 10 Z"></path>
+                  </marker>
+                </defs>
+                <g id="editor-wires"></g>
+                <path id="editor-wire-preview" class="wire editor-wire"></path>
+              </svg>
+              <div id="editor-nodes"></div>
+            </div>
+          </div>
+          <aside class="editor-sidebar" aria-label="노드 설정, 작업 공간 파일과 JSON">
+            <section id="editor-inspector" aria-label="선택 노드 설정"></section>
+            <details id="workspace-inspector">
+              <summary>파일 탐색기</summary>
+              <div class="workspace-tree-panel">
+                <div class="workspace-file-controls">
+                  <button id="workspace-refresh" type="button" disabled>새로고침</button>
+                </div>
+                <div class="workspace-tree-viewport">
+                  <p id="workspace-status" role="status">미적용</p>
+                  <ul id="workspace-entries" role="tree" aria-label="작업 공간 파일"></ul>
+                </div>
+                <code id="workspace-path" title="선택한 경로">.</code>
+              </div>
+            </details>
+            <section aria-labelledby="editor-json-title">
+              <h3 id="editor-json-title">설정 JSON</h3>
+              <pre id="editor-json" tabindex="0" aria-label="설정 JSON 미리보기"></pre>
+            </section>
+          </aside>
+        </div>
       </section>
     </div>
   </main>
+  <dialog id="workspace-preview" aria-labelledby="workspace-preview-title">
+    <header>
+      <div><h2 id="workspace-preview-title">텍스트 미리보기</h2><code id="workspace-preview-path"></code></div>
+      <button id="workspace-preview-refresh" type="button">다시 읽기</button>
+      <form method="dialog"><button type="submit">닫기</button></form>
+    </header>
+    <p id="workspace-preview-status" role="status"></p>
+    <pre id="workspace-preview-text" tabindex="0" hidden></pre>
+  </dialog>
 </body>
 </html>

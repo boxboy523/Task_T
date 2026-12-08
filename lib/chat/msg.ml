@@ -2,6 +2,7 @@ type tool_call = {
     id: string;
     name: string;
     args: string;
+    thought_signature: string option;
   }
 
 type t = System of string
@@ -9,6 +10,7 @@ type t = System of string
        | Assistant of {
            content: string option;
            tool_calls: tool_call list;
+           thought_signature: string option;
          }
        | Tool of {
            id: string;
@@ -20,6 +22,21 @@ let role_to_str = function
   | User _ -> "user"
   | Assistant _ -> "assistant"
   | Tool _ -> "tool"
+
+(* Gemini uses this optional extension in its OpenAI-compatible responses. *)
+let thought_signature_of_json (json: Yojson.Safe.t) =
+  let member key = function
+    | `Assoc fields -> Option.value ~default:`Null (List.assoc_opt key fields)
+    | _ -> `Null
+  in
+  match json |> member "extra_content" |> member "google" |> member "thought_signature" with
+  | `String signature -> Some signature
+  | _ -> None
+
+let thought_signature_fields = function
+  | None -> []
+  | Some signature ->
+      ["extra_content", `Assoc ["google", `Assoc ["thought_signature", `String signature]]]
 
 let to_json (msg: t) : Yojson.Safe.t =
   match msg with
@@ -33,9 +50,9 @@ let to_json (msg: t) : Yojson.Safe.t =
         ("role", `String "user");
         ("content", `String content)
       ]
-  | Assistant { content; tool_calls } ->
-      let tool_calls_json = List.map (fun tc ->
-          `Assoc [
+  | Assistant { content; tool_calls; thought_signature } ->
+      let tool_calls_json = List.map (fun (tc: tool_call) ->
+          `Assoc ([
               ("id", `String tc.id);
               ("type", `String "function");
               ("function",
@@ -43,7 +60,7 @@ let to_json (msg: t) : Yojson.Safe.t =
                    ("name", `String tc.name);
                    ("arguments", `String tc.args)
               ]);
-          ]
+          ] @ thought_signature_fields tc.thought_signature)
         ) tool_calls in
       let content_json = match content with
         | Some c -> Some (`String c)
@@ -56,7 +73,7 @@ let to_json (msg: t) : Yojson.Safe.t =
            | Some c -> [("content", c)]
            | None -> [])
       in
-      `Assoc assoc_list
+      `Assoc (assoc_list @ thought_signature_fields thought_signature)
   | Tool { id; content } ->
       `Assoc [
         ("role", `String "tool");
@@ -75,5 +92,5 @@ let parse_tool_call (json: Yojson.Safe.t) : (tool_call, string) result =
     in
     let name = member "function" json |> member "name" |> to_string in
     let args = member "function" json |> member "arguments" |> to_string in
-    Ok { id; name; args }
+    Ok { id; name; args; thought_signature = thought_signature_of_json json }
   with Type_error (msg, _) -> Error ("Tool call parsing error: " ^ msg)

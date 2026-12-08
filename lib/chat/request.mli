@@ -5,4 +5,6 @@ type t = {
 }
 
 val to_json : t -> string -> Yojson.Safe.t
-val send : Model.connection -> t -> (string, string) Lwt_result.t
+val send :
+  ?transport:(Model.connection -> string -> (string, string) Lwt_result.t) ->
+  Model.connection -> t -> (string, string) Lwt_result.t

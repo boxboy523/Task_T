@@ -189,8 +189,8 @@ let test_read_file () =
     let core = Registry.from_json config |> expect_ok in
     let prepare agent path =
       let args = Yojson.Safe.to_string (`Assoc ["path", `String path]) in
-      let message = Chat.Msg.Assistant { content = None;
-        tool_calls = [{ id = "read_1"; name = "read_file"; args }] } in
+      let message = Chat.Msg.Assistant { content = None; thought_signature = None;
+        tool_calls = [{ id = "read_1"; name = "read_file"; args; thought_signature = None }] } in
       let input = Classified.gen_payload Classified.Public message in
       match Tool_call.extract_tool_calls core agent input |> expect_ok with
       | [call] -> Tool_call.run_tool_call core call

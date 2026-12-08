@@ -1,24 +1,38 @@
-# Local chat demo
+# Presentation demo
 
-From the repository root, run the demo with a running, trusted OpenAI-compatible server that supports tool calls:
+From the repository root, start the demo without model arguments:
 
 ```sh
 nix develop
-mkdir -p demo-output
-# Replace the endpoint and model name with those of your local server.
-dune exec demo/server.exe -- http://127.0.0.1:8000/v1/chat/completions MODEL_NAME
+dune exec demo/server.exe
 ```
 
-Open <http://127.0.0.1:8088/>. Try integer addition, ask the model to read `PLAN.org`, or ask it to write a text file such as `demo-output/note.txt`. The browser sends the message and, after the first turn, a session ID. The server grants `adder`, `read_file`, and `write_file`. `PLAN.org` is the only readable file. Writes can create or replace files directly inside `demo-output/` and do not grant read access there. To add a line, ask the model to replace the file with the original text plus the new line. File tools require Linux with `openat2` support.
+Open <http://127.0.0.1:8088/>. The server starts without a Core. The editor opens with a draft where `main` can use `adder` and delegate to `tester` or `writer`. All three share the starter model node, prefilled with the Gemini OpenAI-compatible endpoint and `gemini-3.5-flash-lite`. Enter your Bearer API key on that node; you can also change the endpoint and model. Edit system prompts directly on the agent nodes.
 
-This is a loopback-only development demo and accepts Public messages only. The server keeps conversation history in memory per session, and the page keeps its session ID only in memory. A new tab, reload, or reset starts a new conversation. The server discards sessions after 30 minutes of inactivity on a subsequent turn request. The graph summarizes the current turn, not a live trace. Do not expose the demo server publicly.
+1. Drag nodes from the catalog to configure the graph. Drag an output dot to an input dot of the same color: sage for models, rose for tools or agents, amber for directory settings. Another agent can be called as a tool, with its own prompt and permissions; delegation is one level deep.
+2. Choose the entry agent and click **적용**. The server validates the draft JSON, creates a Core for this session, and opens the chat on the same page. It does not call the model until you send a message.
+3. Try integer addition, ask the writer to read `welcome.txt`, or ask `main` to have `writer` create a small Python check at `files/check.py` and then have `tester` run it. The chat shows expandable Public tool results.
 
-The server creates `Core` once at startup and awaits `Agent.apply` in its HTTP event loop. It does not spawn a worker process. Model/tool failures return HTTP 502; turns have a 60-second timeout. File reads are still synchronous in the current core.
+After applying, use **파일 탐색기** in the sidebar. Expand `files/` or `scripts/` in the tree, then select a file to preview its UTF-8 text (up to 64 KiB). The file viewer is read-only, uses your session workspace only, and does not send names or contents to the model. Use arrow keys to navigate and Enter to open files; expanded folders refresh after chat turns.
 
-To run the command-line chat smoke example against the same model:
+Edits affect the live session only after a successful apply. Reapplying starts a fresh conversation but keeps that session's files. **대화 초기화** resets the conversation without replacing the Core or workspace. There is no login: the session token is held only in page memory. A new tab or reload starts a new session on the next apply. Idle sessions expire after 30 minutes and their temporary directories are cleaned up. The server limits the number of active sessions and turns per session.
+
+## Model endpoints and sharing
+
+The demo uses each session's own model settings. Keys are masked and excluded from the graph JSON preview. They are kept in page and server-session memory, and are sent to the configured provider in the Authorization header, not in prompts. The server only accepts HTTPS endpoints on port 443 with a public IPv4 address. Literal IP addresses, URL credentials and queries, private networks, and redirects are not supported. Models are always classified as Cloud. Only enter a key for a provider you trust.
+
+The HTTP backend binds to loopback. For remote participants, put it behind a trusted HTTPS reverse proxy that forwards the original `Host`, and start with the browser origin, for example:
 
 ```sh
-dune exec examples/chat_smoke.exe -- http://127.0.0.1:8000/v1/chat/completions MODEL_NAME
+TASKT_DEMO_ORIGIN=https://demo.example.org dune exec demo/server.exe
 ```
 
-`dune runtest` includes a local HTTP model fixture that checks asynchronous tool execution, conversation history reuse, and error propagation without requiring a real model server.
+Use `TASKT_DEMO_PORT` to change the backend port. Do not expose this anonymous demo to the public Internet. Keep the backend behind outbound network controls appropriate for your environment, including blocking routes to internal services that use public IP ranges. File paths are relative to each session workspace; writes and listings can target only the provisioned `files/` directory. File tools require Linux with `openat2` support.
+
+## Sandboxed `python_run`
+
+The default graph separates writing from execution: `writer` can create `files/check.py`, which `tester` can execute. To instead run the starter `scripts/hello.py`, change the tester's execution directory to `scripts`, classify `scripts/hello.py` Public in its directory settings, and apply again.
+
+To run a script created in `files/`, grant `files` for execution. The same agent cannot have overlapping write and execute permissions; you can write the script first, then reapply with the write permission removed and `files` selected for execution. To share its output with a Cloud model or see it in the Public chat, explicitly classify that script Public in `readable_paths`. Unlisted scripts default to Private.
+
+Start the server as a non-root user from `nix develop`. Bubblewrap receives only a read-only snapshot of the requested `.py` file (up to 64 KiB) and the Nix runtime closure. The process has no workspace mount, writable filesystem, or host network access. Up to two sandboxed commands run at a time. If sandbox setup fails, the command does not run outside it. `python_test` is not enabled in the shared demo.

@@ -6,7 +6,7 @@ let print_message message =
   match Core.Classified.unwrap_public message with
   | Some (Chat.Msg.System text) -> Printf.printf "[system] %s\n%!" text
   | Some (Chat.Msg.User text) -> Printf.printf "[user] %s\n%!" text
-  | Some (Chat.Msg.Assistant { content; tool_calls }) ->
+  | Some (Chat.Msg.Assistant { content; tool_calls; _ }) ->
       Option.iter (Printf.printf "[assistant] %s\n%!") content;
       List.iter (fun (call : Chat.Msg.tool_call) ->
         Printf.printf "[tool call %s] %s(%s)\n%!" call.id call.name call.args

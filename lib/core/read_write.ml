@@ -11,6 +11,21 @@ let relative_path path =
   List.for_all (fun part -> part <> "" && part <> "." && part <> "..")
     (String.split_on_char '/' path)
 
+(* Check administrator-managed command paths; this is not process isolation. *)
+let checked_path root relative kind =
+  let rec check parent = function
+    | [] -> false
+    | component :: rest ->
+        let path = Filename.concat parent component in
+        let actual = (Unix.lstat path).Unix.st_kind in
+        if rest = [] then actual = kind
+        else actual = Unix.S_DIR && check path rest
+  in
+  try
+    (Unix.lstat root).Unix.st_kind = Unix.S_DIR &&
+    relative_path relative && check root (String.split_on_char '/' relative)
+  with Unix.Unix_error _ -> false
+
 let for_workspace ?writable_directory root =
   { read = (fun path -> Lwt.return (
       if not (relative_path path) then

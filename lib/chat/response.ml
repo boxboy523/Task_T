@@ -54,6 +54,7 @@ let parse (body: string) : (t, string) result =
              Msg.Assistant {
                  content;
                  tool_calls;
+                 thought_signature = Msg.thought_signature_of_json message_json;
                };
            finish_reason }) |> fun results -> collect [] results
     in

@@ -23,10 +23,8 @@ let to_json (request: t) (model_name: String.t) : Yojson.Safe.t =
   in
   `Assoc json_assoc
 
-let send (model: Model.connection) (request: t) : (string, string) Lwt_result.t =
+let post (model: Model.connection) body =
   let open Lwt.Syntax in
-  let json = to_json request model.model in
-  let body = Yojson.Safe.to_string json in
   let* (response, body) = Cohttp_lwt_unix.Client.post
     ~headers:(Cohttp.Header.init_with "Content-Type" "application/json")
     ~body:(Cohttp_lwt.Body.of_string body)
@@ -38,3 +36,6 @@ let send (model: Model.connection) (request: t) : (string, string) Lwt_result.t 
     Lwt.return (Ok body_str)
   else
     Lwt.return (Error (Printf.sprintf "HTTP %d: %s" code body_str))
+
+let send ?(transport = post) (model: Model.connection) request =
+  transport model (Yojson.Safe.to_string (to_json request model.model))

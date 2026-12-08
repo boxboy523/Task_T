@@ -52,7 +52,8 @@ let send_chat (core: t) (agent_name: Agent.name) (history: Chat.Msg.t Classified
   Ok (
         Lwt.catch
         (fun () ->
-          let* body = Chat.Request.send model.connection request in
+          let transport = Option.map (fun post -> post model.id) core.transport in
+          let* body = Chat.Request.send ?transport model.connection request in
           let*? response = Chat.Response.parse body in
           let response = Classified.gen_payload level response in
           let*? msg = response_to_msg response |> Option.to_result ~none:"No message in response" in
@@ -61,12 +62,12 @@ let send_chat (core: t) (agent_name: Agent.name) (history: Chat.Msg.t Classified
         (function
          | Lwt.Canceled -> Lwt.fail Lwt.Canceled
          | exn -> Lwt.return (Error ("Chat request failed: " ^ Printexc.to_string exn))))
-let run_turn core agent_name history =
+let rec run_turn core agent_name history =
   let open Lwt_result.Syntax in
   let rec run_tools acc = function
     | [] -> Lwt.return(Ok (List.rev acc))
     | call :: rest ->
-       let* task = Lwt_result.lift (Tool_call.run_tool_call core call) in
+       let* task = Lwt_result.lift (Tool_call.run_tool_call core ~run_agent:(run_turn core) call) in
        let* result = task in
        run_tools (result :: acc) rest
   in
@@ -87,3 +88,7 @@ let gen_public_payload (payload: 'a) : 'a Classified.t =
   { Classified.level = Classified.Public; payload }
 
 let get_agent_id = Registry.get_agent_id
+
+let read_workspace_text ~root path =
+  let io = Read_write.for_workspace root in
+  io.read path
