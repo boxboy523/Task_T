@@ -7,3 +7,8 @@
  (name chat_test)
  (modules chat_test)
  (libraries taskt cohttp-lwt-unix conduit-lwt conduit-lwt-unix lwt.unix))
+
+(test
+ (name security_test)
+ (modules security_test)
+ (libraries taskt lwt.unix yojson))

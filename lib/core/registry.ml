@@ -26,6 +26,27 @@ type t = {
 
 let ( let* ) = Result.bind
 
+let workspace_root root =
+  if Filename.is_relative root || String.contains root '\000' then
+    Error "requires an absolute working_directory"
+  else
+    let parts = String.split_on_char '/' root |> List.filter (fun part -> part <> "" && part <> ".") in
+    if List.mem ".." parts then Error "working_directory must not contain .."
+    else
+      (* The demo validates its configuration before creating the workspace.
+         Check the existing prefix without following aliases. *)
+      let rec check parent = function
+        | [] -> Ok parent
+        | part :: rest ->
+            let path = Filename.concat parent part in
+            match Unix.lstat path with
+            | { Unix.st_kind = Unix.S_DIR; _ } -> check path rest
+            | _ -> Error "working_directory components must be real directories"
+            | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok (List.fold_left Filename.concat path rest)
+            | exception Unix.Unix_error _ -> Error "cannot inspect working_directory"
+      in
+      check "/" parts
+
 let read_file_tool root =
   let io = Read_write.for_workspace root in
   Read_file.tool ~read:io.read
@@ -77,6 +98,18 @@ let from_json ?transport (json: Yojson.Safe.t) : (t, string) result =
     let tools = Hashtbl.create 0 in
     let chat_tools = Hashtbl.create 0 in
     let agents = Hashtbl.create 0 in
+    let file_levels = Hashtbl.create 16 in
+    let file_level agent path =
+      let* root = agent.working_directory |> Option.to_result ~none:"File access requires a working_directory" in
+      Ok (Hashtbl.find_opt file_levels (Filename.concat root path) |> Option.map fst)
+    in
+    let register_file_level root name (path, level) =
+      let key = Filename.concat root path in
+      match Hashtbl.find_opt file_levels key with
+      | None -> Hashtbl.add file_levels key (level, name); Ok ()
+      | Some (existing, _) when existing = level -> Ok ()
+      | Some (_, other) -> Error (Printf.sprintf "Conflicting classification for %s between agents %s and %s" path other name)
+    in
     let* () = load (fun entry ->
       let* model = Model.from_json entry in
       register "model" models model.id model
@@ -93,9 +126,11 @@ let from_json ?transport (json: Yojson.Safe.t) : (t, string) result =
               let* path = Read_file.decode_args args in
               if not (Read_write.relative_path path) then
                 Error "Expected a workspace-relative file path without . or .. components"
+              else if not (List.mem_assoc path agent.readable_paths) then
+                Error "File is not in the agent's readable_paths"
               else
-                List.assoc_opt path agent.readable_paths
-                |> Option.to_result ~none:"File is not in the agent's readable_paths");
+                let* level = file_level agent path in
+                Option.to_result ~none:"File classification is missing" level);
             apply = (fun agent args ->
               match agent.working_directory with
               | None -> Error "read_file requires an agent working_directory"
@@ -125,7 +160,10 @@ let from_json ?transport (json: Yojson.Safe.t) : (t, string) result =
             { schema = Tool.desc (Python_tool.script ~run:(fun _ -> Lwt_result.fail "Missing configuration"));
               result_level = (fun agent args ->
                 let* path = Python_tool.decode_path args in
-                Ok (Option.value ~default:Classified.Private (List.assoc_opt path agent.readable_paths)));
+                if not (Read_write.relative_path path) then Error "Invalid executable file path"
+                else
+                  let* level = file_level agent path in
+                  Ok (Option.value ~default:Classified.Private level));
               apply = (fun agent args ->
                 match agent.working_directory, agent.executable_directory with
                 | Some root, Some directory ->
@@ -165,13 +203,14 @@ let from_json ?transport (json: Yojson.Safe.t) : (t, string) result =
         match List.find_opt (fun tool -> not (Hashtbl.mem tools tool || Hashtbl.mem chat_tools tool)) allowed_tools with
         | Some tool -> Error ("Agent " ^ name ^ " references unregistered tool: " ^ tool)
         | None ->
-            let* () = match working_directory with
-              | Some root when Filename.is_relative root || String.contains root '\000' ->
-                  Error ("Agent " ^ name ^ " requires an absolute working_directory")
-              | None when List.mem "read_file" allowed_tools || List.mem "write_file" allowed_tools
-                          || List.mem "ls" allowed_tools || uses_python_code ->
-                  Error ("Agent " ^ name ^ " needs working_directory for path-based tools")
-              | _ -> Ok ()
+            let* working_directory = match working_directory with
+              | Some root ->
+                  workspace_root root |> Result.map Option.some
+                  |> Result.map_error (fun error -> "Agent " ^ name ^ " " ^ error)
+              | None when readable_paths <> [] || List.mem "read_file" allowed_tools ||
+                          List.mem "write_file" allowed_tools || List.mem "ls" allowed_tools || uses_python_code ->
+                  Error ("Agent " ^ name ^ " needs working_directory for path-based tools and classifications")
+              | None -> Ok None
             in
             let* () = match writable_directory with
               | Some dir when not (Read_write.relative_path dir) ->
@@ -195,6 +234,10 @@ let from_json ?transport (json: Yojson.Safe.t) : (t, string) result =
               | None when List.mem "ls" allowed_tools ->
                   Error ("Agent " ^ name ^ " needs listing_directory for ls")
               | _ -> Ok ()
+            in
+            let* () = match working_directory with
+              | Some root -> load (register_file_level root name) readable_paths
+              | None -> Ok ()
             in
             register "agent" agents name
               { model_id; allowed_tools; working_directory; readable_paths; writable_directory;
