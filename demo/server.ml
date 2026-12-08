@@ -98,7 +98,7 @@ let rec remove_tree path =
 
 let cleanup path = try remove_tree path with Unix.Unix_error _ | Sys_error _ -> ()
 
-let serve ~port ~origin ~host =
+let serve ~port ~origin ~host ~frontend_origin =
   let workspace_base = Filename.concat (Filename.get_temp_dir_name ()) ("taskt-demo-" ^ new_session_id ()) in
   Unix.mkdir workspace_base 0o700;
   at_exit (fun () -> cleanup workspace_base);
@@ -230,8 +230,9 @@ let serve ~port ~origin ~host =
     match Cohttp.Request.meth request, path with
     | _ when header "host" <> Some host -> json `Forbidden (error "설정된 데모 주소로 접속하세요.")
     | `POST, ("/apply" | "/turn" | "/reset" | "/files" | "/file") ->
-        if Option.fold ~none:false ~some:((<>) origin) (header "origin") then
-          json `Forbidden (error "같은 주소에서만 요청할 수 있어요.")
+        if Option.fold ~none:false ~some:(fun provided -> provided <> origin && Some provided <> frontend_origin)
+            (header "origin") then
+          json `Forbidden (error "허용된 데모 주소에서만 요청할 수 있어요.")
         else if header "content-type" <> Some "application/json" then
           json `Unsupported_media_type (error "application/json 요청만 지원해요.")
         else Lwt.catch (fun () ->
@@ -274,20 +275,29 @@ let serve ~port ~origin ~host =
   let _ = Lwt_unix.on_signal Sys.sigterm on_signal in
   Server.create ~stop ~mode:(`TCP (`Socket socket)) (Server.make ~callback ())
 
+let origin_uri name value =
+  let uri = Uri.of_string value in
+  let scheme = Uri.scheme uri in
+  if (scheme <> Some "http" && scheme <> Some "https") || Uri.host uri = None ||
+     Uri.userinfo uri <> None || Uri.path uri <> "" || Uri.query uri <> [] || Uri.fragment uri <> None then
+    invalid_arg (name ^ " must be an HTTP(S) origin without a path");
+  uri
+
 let () =
   match Array.to_list Sys.argv with
   | [_] when Sys.file_exists "docs/index.html" ->
       let env key default = Option.value ~default (Sys.getenv_opt key) in
       let port = int_of_string (env "TASKT_DEMO_PORT" "8088") in
       let origin = env "TASKT_DEMO_ORIGIN" (Printf.sprintf "http://127.0.0.1:%d" port) in
-      let uri = Uri.of_string origin in
+      let uri = origin_uri "TASKT_DEMO_ORIGIN" origin in
       let scheme = Uri.scheme uri in
-      if (scheme <> Some "http" && scheme <> Some "https") || Uri.host uri = None ||
-         Uri.userinfo uri <> None || Uri.path uri <> "" || Uri.query uri <> [] || Uri.fragment uri <> None then
-        invalid_arg "TASKT_DEMO_ORIGIN must be an HTTP(S) origin without a path";
+      let frontend_origin = Sys.getenv_opt "TASKT_DEMO_FRONTEND_ORIGIN" |> Option.map (fun value ->
+          let uri = origin_uri "TASKT_DEMO_FRONTEND_ORIGIN" value in
+          if Uri.scheme uri <> Some "https" then invalid_arg "TASKT_DEMO_FRONTEND_ORIGIN requires HTTPS";
+          value) in
       if scheme = Some "http" && not (List.mem (Uri.host uri) [Some "127.0.0.1"; Some "localhost"]) then
         invalid_arg "API keys require HTTPS for remote browsers; use an HTTPS reverse proxy to the loopback server";
       let prefix = String.length (Option.get scheme) + 3 in
       let host = String.sub origin prefix (String.length origin - prefix) in
-      Lwt_main.run (serve ~port ~origin ~host)
+      Lwt_main.run (serve ~port ~origin ~host ~frontend_origin)
   | _ -> prerr_endline "From the repo root: dune exec demo/server.exe"; exit 2

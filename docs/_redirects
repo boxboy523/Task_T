@@ -1,0 +1,5 @@
+/apply  https://demo.june0.com/apply  200
+/turn   https://demo.june0.com/turn   200
+/reset  https://demo.june0.com/reset  200
+/files  https://demo.june0.com/files  200
+/file   https://demo.june0.com/file   200

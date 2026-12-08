@@ -29,6 +29,21 @@ TASKT_DEMO_ORIGIN=https://demo.example.org dune exec demo/server.exe
 
 Use `TASKT_DEMO_PORT` to change the backend port. Do not expose this anonymous demo to the public Internet. Keep the backend behind outbound network controls appropriate for your environment, including blocking routes to internal services that use public IP ranges. File paths are relative to each session workspace; writes and listings can target only the provisioned `files/` directory. File tools require Linux with `openat2` support.
 
+## Netlify submission
+
+Connect this repository to Netlify with no build command and publish `docs/`, or drop `docs/` into Netlify Drop. `docs/_redirects` forwards `/apply`, `/turn`, `/reset`, `/files`, and `/file` to `https://demo.june0.com`.
+
+On the Linux backend, serve `demo.june0.com` over HTTPS with a reverse proxy to `127.0.0.1:8088`. It must forward `Host: demo.june0.com` to the demo server. Set the frontend origin to your exact Netlify site URL, without a trailing slash:
+
+```sh
+nix develop
+TASKT_DEMO_ORIGIN=https://demo.june0.com \
+TASKT_DEMO_FRONTEND_ORIGIN=https://YOUR-SITE.netlify.app \
+  dune exec demo/server.exe
+```
+
+The Origin check is not authentication. Limit access to the intended reviewers at the deployment boundary. Netlify proxy rewrites have a 26-second timeout per request; use a short turn for the live demo.
+
 ## Sandboxed `python_run`
 
 The default graph separates writing from execution: `writer` can create `files/check.py`, which `tester` can execute. To instead run the starter `scripts/hello.py`, change the tester's execution directory to `scripts`, classify `scripts/hello.py` Public in its directory settings, and apply again.
